@@ -25,7 +25,7 @@ spec:
           image: registry.warmctl.io/warmctl/runtime:latest
           # By platform tag, as `warmctl catalog --all` lists it (choosing
           # from the index would need the GPUs). It restores on any 580.x.
-          args: [pull, gpt-oss-120b:2xh100-80gb-sxm-580.173.02]
+          args: [pull, "gpt-oss-120b:2xh100-80gb-sxm-580.173.02"]
           volumeMounts:
             - {name: snapshots, mountPath: /var/lib/warmctl}
         - name: page-cache
