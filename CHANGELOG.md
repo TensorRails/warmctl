@@ -1,12 +1,17 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.20 — 2026-12-31
 
 - The public catalog lists 14 small and mid-size models, most of them for
   H100 and H200 on driver 580. Snapshots of GLM-5.3-Flash,
   DeepSeek-V4.1-Flash and its 1017 update, MiMo-V2.6-Flash, Ling-3.1-flash,
   Nemotron 3.5 Super and Qwen3.8-Flash-Next are no longer in
   registry.warmctl.io. Their profiles stay, so `warmctl build` still makes them.
+- The Kubernetes and demo examples use gpt-oss-120b on two H100s, a snapshot
+  the registry has. The demo has not been run on a cluster with this model yet.
+- The Kubernetes runtime image builds again and ships the adapter's dist-info,
+  so vLLM finds the warmctl plugin in engines started from the image.
+- Go dependencies are updated.
 
 ## v2.0.0-beta.19 — 2026-11-17
 
