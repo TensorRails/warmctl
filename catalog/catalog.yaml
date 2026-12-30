@@ -5,26 +5,6 @@
 # Check every license against the model card before publishing; `gated`
 # makes `warmctl up` ask for --accept-license once per host.
 models:
-  - name: glm53-flash
-    title: GLM-5.3-Flash
-    license: MIT
-    description: Frontier MoE with MTP; 8×H100, 8×B200 and 4×B200 prod profiles, 200K context.
-  - name: deepseek-v41-flash-1017
-    title: DeepSeek-V4.1-Flash-1017
-    license: MIT
-    description: The 2026-10-17 update of DeepSeek-V4.1-Flash (new weights, same architecture); 4×B200, 8×B200 DEP8 and 8×B300 prod profiles, 192K context.
-  - name: deepseek-v41-flash
-    title: DeepSeek-V4.1-Flash
-    license: MIT
-    description: Frontier MoE with Engram and DSpark; 8×H100 and 4×B200 prod profiles, 192K context.
-  - name: mimo-v26-flash
-    title: MiMo-V2.6-Flash
-    license: MIT
-    description: Xiaomi's 310B-A15B MoE, FP8; 8×H100.
-  - name: ling31-flash
-    title: Ling-3.1-flash
-    license: MIT
-    description: inclusionAI's 560B-A25B hybrid-linear MoE, FP8 with MTP; 8×B200, 128K context.
   - name: qwen3-vl-8b
     title: Qwen3-VL-8B-Instruct
     license: Apache-2.0
@@ -33,11 +13,6 @@ models:
     title: Gemma 4 31B
     license: Apache-2.0
     description: Dense, one large GPU.
-  - name: qwen38-flash-next
-    title: Qwen3.8-Flash-Next
-    license: Qwen Community License 1.0 (NVFP4 build also NVIDIA Open Model License)
-    gated: true
-    description: Qwen's 180B-A6B hybrid MoE with MTP, 256K context. 1×H200 in NVIDIA's NVFP4 (Marlin experts, the n-gram table in host memory); 4× and 8×RTX PRO 6000 in Qwen's FP8, tensor and expert parallel, the n-gram table on the GPUs.
   - name: qwen38-27b
     title: Qwen3.8-27B FP8
     license: Apache-2.0
@@ -66,10 +41,6 @@ models:
     title: gpt-oss-20b
     license: Apache-2.0
     description: MXFP4 MoE, one GPU.
-  - name: nemotron35-super
-    title: Nemotron 3.5 Super VL 120B-A12B
-    license: OpenMDW-1.1
-    description: Hybrid Mamba MoE with vision and MTP, BF16; 4×H100 or 2×B200, 128K context.
   - name: nemotron35-30b-a3b
     title: Nemotron 3.5 Lightning 30B-A3B FP8
     license: OpenMDW-1.1

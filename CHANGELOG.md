@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The public catalog lists 14 small and mid-size models, most of them for
+  H100 and H200 on driver 580. Snapshots of GLM-5.3-Flash,
+  DeepSeek-V4.1-Flash and its 1017 update, MiMo-V2.6-Flash, Ling-3.1-flash,
+  Nemotron 3.5 Super and Qwen3.8-Flash-Next are no longer in
+  registry.warmctl.io. Their profiles stay, so `warmctl build` still makes them.
+
 ## v2.0.0-beta.19 — 2026-11-17
 
 warmctl can checkpoint a warmed vLLM engine and restore it on one AMD
