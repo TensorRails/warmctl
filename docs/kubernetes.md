@@ -104,10 +104,10 @@ whole of it but the Service:
 containers:
   - name: warmctl
     image: registry.warmctl.io/warmctl/runtime:latest
-    args: [up, glm53-flash]
+    args: [up, gpt-oss-120b]
     securityContext: {privileged: true}
     resources:
-      limits: {nvidia.com/gpu: 8}
+      limits: {nvidia.com/gpu: 2}
     readinessProbe:
       httpGet: {path: /health, port: 8080}
       periodSeconds: 1
@@ -237,7 +237,7 @@ docker push <registry>/warmctl/runtime:<tag>
 
 The image's command is `up` and its last layer the marker
 `/opt/warmctl/RUNTIME`; a pod's `args` are the host's command line
-(`[up, glm53-flash]`).
+(`[up, gpt-oss-120b]`).
 
 `BASE` (default: the image pinned in `profiles/_defaults.yaml`) must be the
 snapshot's `launch.image`: every library the restored processes map comes

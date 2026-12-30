@@ -1,29 +1,30 @@
-# Demo: GLM-5.3-Flash on Kubernetes in about a minute
+# Demo: gpt-oss-120b on Kubernetes, restored instead of cold-started
 
-Three replicas of GLM-5.3-Flash (8×H100 each) go from `kubectl apply` to answering in about a
-minute, restored from a fast shared file system instead of a 650-second vLLM cold start. Then
-a load test through the Service, and a killed pod that comes back on its own while traffic
+Three replicas of gpt-oss-120b (2×H100 each) go from `kubectl apply` to answering, restored from
+a fast shared file system instead of a vLLM cold start. On 2×H100 the restore itself took 16 s
+with the snapshot in the page cache; copying 81 GiB from the share comes on top, so time it on
+your cluster. Then a load test through the Service, and a killed pod that comes back on its own while traffic
 keeps flowing.
 
 | Step | On screen | Takes |
 |---|---|---|
 | 1 | Mirror the model onto the shared file system | seconds (done ahead, re-run live) |
 | 2 | Runtime image on every GPU node | done ahead |
-| 3 | `kubectl apply`, watch three replicas restore and answer | ~1 min |
+| 3 | `kubectl apply`, watch three replicas restore and answer | 16 s + the copy |
 | 4 | Load test through the Service | ~2 min |
 | 5 | Kill a pod, traffic keeps flowing, the pod comes back | ~1 min |
 
-Files: [glm53.yaml](glm53.yaml) (namespace, Deployment, Service), [node-prep.yaml](node-prep.yaml)
+Files: [gpt-oss-120b.yaml](gpt-oss-120b.yaml) (namespace, Deployment, Service), [node-prep.yaml](node-prep.yaml)
 (image on the nodes), [watch.py](watch.py) (live view of the replicas), [traffic.sh](traffic.sh)
 (steady requests through the Service), [bench.yaml](bench.yaml) (load test Job).
 
 ## What you need
 
-- **Cluster:** three or more nodes with 8×H100 SXM, all on the same NVIDIA driver branch.
-  - The demo uses the 580.x snapshot; use the 610.x one for 610 nodes.
+- **Cluster:** three or more nodes with at least two free H100 SXM GPUs each, all on the same NVIDIA driver branch.
+  - The demo uses the 580.x snapshot; for nodes on another branch, build your own.
   - The NVIDIA GPU Operator, or the device plugin plus GPU Feature Discovery: the manifests select `nvidia.com/gpu.product=NVIDIA-H100-80GB-HBM3`.
   - Privileged pods allowed in the `warmctl-demo` namespace.
-- **Shared file system:** a fast one (NFS over RDMA, Weka, VAST, a cloud shared file system), mounted at `/mnt/share` on every GPU node and on one VM. If it is mounted elsewhere, change `/mnt/share` in `glm53.yaml`.
+- **Shared file system:** a fast one (NFS over RDMA, Weka, VAST, a cloud shared file system), mounted at `/mnt/share` on every GPU node and on one VM. If it is mounted elsewhere, change `/mnt/share` in `gpt-oss-120b.yaml`.
 - **The VM:** [warmctl installed](https://warmctl.io/docs/install/) and access to `registry.warmctl.io`. No GPU needed.
 - **Your laptop:** `kubectl`, `python3`. Lens or k9s are optional, for a second view.
 - **Load test:** the cluster reaches the Hugging Face Hub, for the tokenizer.
@@ -34,15 +35,15 @@ Files: [glm53.yaml](glm53.yaml) (namespace, Deployment, Service), [node-prep.yam
 
 ## Before the demo
 
-**Mirror the snapshot onto the share** (on the VM, ~10 minutes for 404 GiB from the registry):
+**Mirror the snapshot onto the share** (on the VM, 81 GiB from the registry):
 
 ```bash
-warmctl mirror --all-platforms glm53-flash:8xh100-80gb-sxm-580.173.02 /mnt/share/warmctl
+warmctl mirror --all-platforms gpt-oss-120b:2xh100-80gb-sxm-580.173.02 /mnt/share/warmctl
 ```
 
 - `--all-platforms` lets a host without GPUs copy a platform it cannot run itself.
-- The platform tag picks the 8×H100 snapshot for driver 580.x. `warmctl catalog --all` lists the others, for example `…-610.57.04`.
-- The copy is an OCI image layout under `/mnt/share/warmctl/glm53-flash`, with an index, so `warmctl up glm53-flash` finds it by name.
+- The platform tag picks the 2×H100 snapshot for driver 580.x. `warmctl catalog --all` lists the others.
+- The copy is an OCI image layout under `/mnt/share/warmctl/gpt-oss-120b`, with an index, so `warmctl up gpt-oss-120b` finds it by name.
 
 **Put the runtime image on the nodes** (~20 GB of vLLM and warmctl per node, a few minutes):
 
@@ -63,14 +64,14 @@ On the VM:
 
 ```bash
 ssh demo-vm
-warmctl mirror --all-platforms glm53-flash:8xh100-80gb-sxm-580.173.02 /mnt/share/warmctl
-du -sh /mnt/share/warmctl/glm53-flash
+warmctl mirror --all-platforms gpt-oss-120b:2xh100-80gb-sxm-580.173.02 /mnt/share/warmctl
+du -sh /mnt/share/warmctl/gpt-oss-120b
 ```
 
 The copy is already there, so `mirror` checks every blob and copies nothing. To say:
 
-> GLM-5.3-Flash as a warm engine is a 404 GiB snapshot: the processes, the GPU memory and the
-> CUDA state of all eight ranks, compiled kernels, CUDA graphs, and the weights. Before a GPU
+> gpt-oss-120b as a warm engine is an 81 GiB snapshot: the processes, the GPU memory and the
+> CUDA state of both ranks, compiled kernels, CUDA graphs, and the weights. Before a GPU
 > needs it, we copy it once from the registry onto the cluster's fast shared file system, so a
 > node reads it at storage speed, not internet speed. Run it again and it copies only what
 > changed.
@@ -94,7 +95,7 @@ demo/watch.py
 In another:
 
 ```bash
-kubectl apply -f demo/glm53.yaml
+kubectl apply -f demo/gpt-oss-120b.yaml
 ```
 
 What `watch.py` shows, one row per pod:
@@ -107,22 +108,22 @@ At the bottom, how long each replica took. Lens or k9s show the same pods going 
 
 > Each pod copies the snapshot from the share to the node's local disk and restores the engine
 > from it: processes, GPU memory, the CUDA graphs vLLM captured and the kernels it compiled.
-> No weights loading, no torch.compile, no graph capture. A vLLM cold start of the same engine
-> takes 650 seconds. Here three replicas on three nodes are serving in about a minute, and each
-> answers on its own.
+> No weights loading, no torch.compile, no graph capture. A vLLM cold start of this
+> model took 351 seconds on a B200. Here three replicas on three nodes restore side by side, and
+> each answers on its own.
 
 Check the Service from the client pod:
 
 ```bash
 kubectl -n warmctl-demo run curl --rm -it --image=curlimages/curl:8.10.1 --restart=Never -- \
-  curl -s http://glm53-flash/v1/models
+  curl -s http://gpt-oss-120b/v1/models
 ```
 
 ## 4 · Load test through the Service
 
 ```bash
 kubectl apply -f demo/bench.yaml
-kubectl -n warmctl-demo logs -f job/glm53-bench
+kubectl -n warmctl-demo logs -f job/gpt-oss-bench
 ```
 
 The Job runs 192 concurrent requests with 1K-token prompts and 512-token answers, 64 per replica, through the Service. It prints:
@@ -143,12 +144,12 @@ demo/traffic.sh
 In terminal 3:
 
 ```bash
-kubectl -n warmctl-demo delete pod "$(kubectl -n warmctl-demo get pods -l app=glm53-flash -o name | head -1 | cut -d/ -f2)"
+kubectl -n warmctl-demo delete pod "$(kubectl -n warmctl-demo get pods -l app=gpt-oss-120b -o name | head -1 | cut -d/ -f2)"
 ```
 
 What you see:
-- The pod goes `Terminating`. The Deployment creates a new one on the same node, the only free 8-GPU node.
-- The new pod restores from the snapshot the node kept locally, with no copy from the share this time, and answers in well under a minute.
+- The pod goes `Terminating`. The Deployment creates a new one on a node without a replica: the same one, if the cluster has three GPU nodes.
+- On the same node it restores from the snapshot kept there, with no copy from the share this time.
 - `traffic.sh` keeps getting answers from the other two replicas. One or two requests that were running on the killed pod can fail.
 
 > A crashed or evicted replica is a restore, not a cold start. The same goes for scale-out: a new
@@ -157,8 +158,8 @@ What you see:
 ## Clean up
 
 ```bash
-kubectl -n warmctl-demo delete job glm53-bench pod warmctl-client --ignore-not-found
-kubectl delete -f demo/glm53.yaml
+kubectl -n warmctl-demo delete job gpt-oss-bench pod warmctl-client --ignore-not-found
+kubectl delete -f demo/gpt-oss-120b.yaml
 ```
 
 `node-prep.yaml` and the share can stay for the next run.
@@ -167,7 +168,7 @@ kubectl delete -f demo/glm53.yaml
 
 | Symptom | Look at |
 |---|---|
-| Pod `Pending` | `kubectl -n warmctl-demo describe pod`: no free node with 8 GPUs, or the `nvidia.com/gpu.product` label differs |
+| Pod `Pending` | `kubectl -n warmctl-demo describe pod`: no node with two free GPUs, or the `nvidia.com/gpu.product` label differs |
 | Pod restarts during the restore | `kubectl -n warmctl-demo logs <pod> --previous`. The preflight names what does not match: driver branch, GPUs, privileges |
 | Restore pulls from `registry.warmctl.io` instead of the share | the share is not at `/mnt/share` on that node, or the mirrored platform is not the node's driver branch |
 | `watch.py` shows `error:` for an answer | the gateway is up but the request failed. Run `kubectl exec` into the pod and `curl localhost:8080/health` |

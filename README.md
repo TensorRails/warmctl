@@ -37,9 +37,9 @@ warmctl catalog                                # models this host can restore
 warmctl up qwen3-8b --listen 0.0.0.0:8000      # pull, restore, serve
 ```
 
-The [public catalog](https://warmctl.io/catalog/) has 21 models on H100, H200,
-B200, B300, L40S and RTX PRO 6000. Any other model vLLM serves with sleep mode,
-build yourself ([tutorial](https://warmctl.io/docs/tutorials/build-your-own/)):
+The [public catalog](https://warmctl.io/catalog/) has 14 models, most of
+them on H100 and H200. Any other model vLLM serves with sleep mode, build
+yourself ([tutorial](https://warmctl.io/docs/tutorials/build-your-own/)):
 
 ```bash
 warmctl build --profile qwen3-8b-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b
@@ -68,7 +68,8 @@ warmctl up ghcr.io/you/qwen3-8b
 ~ is the time to a ready engine while building the snapshot; where we
 measured both, a plain cold start was 1–24% shorter. On B200, GLM-5.3-Flash
 restores in 44 s (8×B200) and DeepSeek-V4.1-Flash in 73 s (4×B200).
-Every platform is in the [catalog](https://warmctl.io/catalog/).
+The [catalog](https://warmctl.io/catalog/) lists the models and platforms you can
+pull. Not every row above is published; build the others from their profiles.
 
 GLM-5.3-Flash on 8×H100 by phase, from page cache and from a cold network
 file share (about 10 GB/s):
