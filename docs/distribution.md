@@ -5,7 +5,7 @@ How `push`, `pull`, `up`, `catalog` and `mirror` move snapshots around.
 ## Names and platforms
 
 A short name stands for a repository in the configured registry:
-`warmctl up glm53-flash` pulls `oci://registry.warmctl.io/warmctl/glm53-flash`.
+`warmctl up gpt-oss-120b` pulls `oci://registry.warmctl.io/warmctl/gpt-oss-120b`.
 The registry comes from `/etc/warmctl/config.yaml`, then
 `~/.config/warmctl/config.yaml`, then the environment (`WARMCTL_REGISTRY`,
 `WARMCTL_MIRRORS`, `WARMCTL_CACHE`):
@@ -33,7 +33,7 @@ do not fit, `--json` prints JSON.
 
 ```
 MODEL               PLATFORM          SIZE     STATUS  LICENSE
-deepseek-v41-flash  8xh100-80gb-sxm   678 GiB  ready   …
+gpt-oss-120b        2xh100-80gb-sxm   81 GiB   ready   Apache-2.0
 qwen36-35b-a3b      1xh100-80gb-sxm   43 GiB   pulled  Apache-2.0
 ```
 

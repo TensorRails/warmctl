@@ -1,11 +1,11 @@
 # Load test through the Service: 192 concurrent chats (64 per replica), 1K-token
 # prompts, 512-token answers. Runs on a GPU node, where the runtime image already
 # is, without taking GPUs. Needs access to the Hugging Face Hub for the tokenizer.
-#   kubectl apply -f demo/bench.yaml && kubectl -n warmctl-demo logs -f job/glm53-bench
+#   kubectl apply -f demo/bench.yaml && kubectl -n warmctl-demo logs -f job/gpt-oss-bench
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: glm53-bench
+  name: gpt-oss-bench
   namespace: warmctl-demo
 spec:
   backoffLimit: 0
@@ -21,9 +21,9 @@ spec:
           command: [vllm, bench, serve]
           args:
             - --backend=openai
-            - --base-url=http://glm53-flash
-            - --model=glm53-flash
-            - --tokenizer=zai-org/GLM-5.3-Flash
+            - --base-url=http://gpt-oss-120b
+            - --model=gpt-oss-120b
+            - --tokenizer=openai/gpt-oss-120b
             - --trust-remote-code
             - --dataset-name=random
             - --random-input-len=1024

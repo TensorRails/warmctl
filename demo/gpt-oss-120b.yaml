@@ -1,5 +1,5 @@
-# The demo's model: GLM-5.3-Flash, one replica per 8xH100 node, restored from
-# the shared file system (demo/README.md). Replace /mnt/share if your share is
+# The demo's model: gpt-oss-120b on two H100s, one replica per node, restored
+# from the shared file system (demo/README.md). Replace /mnt/share if your share is
 # mounted elsewhere on the nodes.
 apiVersion: v1
 kind: Namespace
@@ -12,37 +12,37 @@ metadata:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: glm53-flash
+  name: gpt-oss-120b
   namespace: warmctl-demo
 spec:
   replicas: 3
   selector:
-    matchLabels: {app: glm53-flash}
+    matchLabels: {app: gpt-oss-120b}
   template:
     metadata:
-      labels: {app: glm53-flash}
+      labels: {app: gpt-oss-120b}
     spec:
       nodeSelector:
         nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
-      # One replica per node (each takes all eight GPUs anyway).
+      # One replica per node, so each one restores on its own.
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - labelSelector:
-                matchLabels: {app: glm53-flash}
+                matchLabels: {app: gpt-oss-120b}
               topologyKey: kubernetes.io/hostname
       terminationGracePeriodSeconds: 10
       containers:
         - name: warmctl
           image: registry.warmctl.io/warmctl/runtime:latest
           imagePullPolicy: IfNotPresent
-          args: [up, glm53-flash]
+          args: [up, gpt-oss-120b]
           env:
             # Look for the snapshot on the share first; the registry only for what is missing.
             - {name: WARMCTL_CACHE, value: /mnt/share/warmctl}
           securityContext: {privileged: true}
           resources:
-            limits: {nvidia.com/gpu: 8}
+            limits: {nvidia.com/gpu: 2}
           # 503 while copying and restoring, 200 once the canary passed.
           readinessProbe:
             httpGet: {path: /health, port: 8080}
@@ -61,9 +61,9 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: glm53-flash
+  name: gpt-oss-120b
   namespace: warmctl-demo
 spec:
-  selector: {app: glm53-flash}
+  selector: {app: gpt-oss-120b}
   ports:
     - {port: 80, targetPort: 8080}

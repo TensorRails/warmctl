@@ -5,7 +5,7 @@
 #   demo/traffic.sh
 set -u
 NS=${NS:-warmctl-demo}
-SVC=${SVC:-glm53-flash}
+SVC=${SVC:-gpt-oss-120b}
 kubectl -n "$NS" get pod warmctl-client >/dev/null 2>&1 || {
   kubectl -n "$NS" run warmctl-client --image=curlimages/curl:8.10.1 --restart=Never --command -- sleep infinity >/dev/null
   kubectl -n "$NS" wait --for=condition=Ready pod/warmctl-client --timeout=120s >/dev/null

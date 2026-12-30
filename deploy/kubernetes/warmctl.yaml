@@ -1,26 +1,26 @@
-# GLM-5.3-Flash from its snapshot on an 8xH100 node (docs/kubernetes.md).
+# gpt-oss-120b from its snapshot on two H100s (docs/kubernetes.md).
 # The image is the warmctl runtime image (make pod-image); its command is
 # the host's, `warmctl up NAME`, and it restores in place.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: glm53-flash
+  name: gpt-oss-120b
 spec:
   replicas: 1
   selector:
-    matchLabels: {app: glm53-flash}
+    matchLabels: {app: gpt-oss-120b}
   template:
     metadata:
-      labels: {app: glm53-flash}
+      labels: {app: gpt-oss-120b}
     spec:
       containers:
         - name: warmctl
           image: registry.warmctl.io/warmctl/runtime:latest
-          args: [up, glm53-flash]
+          args: [up, gpt-oss-120b]
           # CRIU and cuda-checkpoint restore processes: root with every capability.
           securityContext: {privileged: true}
           resources:
-            limits: {nvidia.com/gpu: 8}
+            limits: {nvidia.com/gpu: 2}
           # 503 while pulling and restoring, 200 once the canary passed.
           readinessProbe:
             httpGet: {path: /health, port: 8080}
@@ -36,8 +36,8 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: glm53-flash
+  name: gpt-oss-120b
 spec:
-  selector: {app: glm53-flash}
+  selector: {app: gpt-oss-120b}
   ports:
     - {port: 80, targetPort: 8080}

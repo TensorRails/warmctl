@@ -5,10 +5,10 @@
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
-  name: glm53-flash
+  name: gpt-oss-120b
 spec:
   scaleTargetRef:
-    name: glm53-flash
+    name: gpt-oss-120b
   minReplicaCount: 1
   maxReplicaCount: 4
   pollingInterval: 5
@@ -20,6 +20,6 @@ spec:
         serverAddress: http://prometheus-operated.monitoring.svc:9090
         # Requests waiting for a slot, per ready replica: the gateway
         # answers /metrics only once the restore admitted.
-        query: sum(vllm:num_requests_waiting{model_name="glm53-flash"})
+        query: sum(vllm:num_requests_waiting{model_name="gpt-oss-120b"})
         threshold: "8"
         activationThreshold: "1"

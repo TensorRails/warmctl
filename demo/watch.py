@@ -3,7 +3,7 @@
 created, what the restore is doing, and, once a pod is ready, its first answer
 and time to first token. Needs only python3 and kubectl.
 
-    demo/watch.py                     # namespace warmctl-demo, app glm53-flash
+    demo/watch.py                     # namespace warmctl-demo, app gpt-oss-120b
     NS=other APP=other demo/watch.py
 """
 import json
@@ -15,7 +15,7 @@ import time
 from datetime import datetime, timezone
 
 NS = os.environ.get("NS", "warmctl-demo")
-APP = os.environ.get("APP", "glm53-flash")
+APP = os.environ.get("APP", "gpt-oss-120b")
 PROMPT = os.environ.get("PROMPT", "The capital of France is")
 
 # Runs inside the pod: one streamed completion against the pod's own gateway.
