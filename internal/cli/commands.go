@@ -12,12 +12,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/config"
+	"github.com/TensorRails/warmctl/v2/internal/cuda"
 	"github.com/TensorRails/warmctl/v2/internal/dmtcp"
 	"github.com/TensorRails/warmctl/v2/internal/docker"
 	"github.com/TensorRails/warmctl/v2/internal/gateway"
@@ -56,7 +58,7 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.helper, "cuda-checkpoint", "", "host cuda-checkpoint to use instead of the image's")
 	fs.StringVar(&c.cudaBackend, "cuda-backend", "auto",
 		"how CUDA state moves: driver (libcuda's checkpoint API), cli (cuda-checkpoint), or auto (driver when usable)")
-	fs.StringVar(&c.scratch, "scratch", "", "accepted for compatibility")
+	fs.StringVar(&c.scratch, "scratch", "", compatibility)
 	fs.StringVar(&c.cudaExec, "cuda-execution", "auto",
 		"CUDA restore: auto (everything concurrent when no collective links the processes), serial, "+
 			"parallel (only the workers concurrent) or parallel-all")
@@ -69,31 +71,20 @@ func (c *common) register(fs *flag.FlagSet) {
 		"warmctl's fdkeep DMTCP plugin, for the dmtcp backend")
 }
 
-// parse accepts the positional argument before, after or between the
-// flags: `up NAME --plain-http` or `up --mode in-place NAME`.
-func parse(fs *flag.FlagSet, args []string) (string, error) {
-	var positional string
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		positional, args = args[0], args[1:]
+// check refuses values no command takes, before any work is done.
+func (c *common) check() error {
+	execution := c.cudaExec
+	if slices.Contains(restore.OldCUDAExecutions, execution) {
+		execution = ""
 	}
-	if err := fs.Parse(args); err != nil {
-		return "", err
-	}
-	if positional == "" && fs.NArg() > 0 {
-		positional = fs.Arg(0)
-		if err := fs.Parse(fs.Args()[1:]); err != nil {
-			return "", err
-		}
-	}
-	if fs.NArg() > 0 {
-		return "", fmt.Errorf("unexpected arguments %v", fs.Args())
-	}
-	return positional, nil
+	return errors.Join(
+		oneOf("progress", c.progress, progress.Auto, progress.Plain, progress.JSONL),
+		oneOf("cuda-backend", c.cudaBackend, cuda.BackendAuto, cuda.BackendDriver, cuda.BackendCLI),
+		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
 }
 
-func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer, version string) error {
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runBuild(ctx context.Context, args []string, stdout io.Writer, version string) error {
+	fs := newFlags("build")
 	var c common
 	c.register(fs)
 	var o snapshot.Options
@@ -114,11 +105,15 @@ func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer, vers
 		"auto (DMTCP in place, else CRIU), criu or dmtcp")
 	fs.BoolVar(&o.Compress, "compress", false, "store the process images and weights as zstd frames, for a snapshot "+
 		"restored from network storage (up decodes them as it stages a local copy)")
-	if _, err := parse(fs, args); err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
 	if o.Profile == "" || o.ModelDir == "" || o.Output == "" {
-		return errors.New("build needs --profile, --model-dir and --output")
+		return usagef("build needs --profile, --model-dir and --output")
+	}
+	if err := errors.Join(c.check(),
+		oneOf("backend", o.Backend, host.BackendAuto, host.BackendCRIU, host.BackendDMTCP)); err != nil {
+		return err
 	}
 	if o.ID == "" {
 		o.ID = filepath.Base(o.Output)
@@ -143,9 +138,8 @@ func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer, vers
 	return nil
 }
 
-func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("up", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("up")
 	var c common
 	c.register(fs)
 	var o restore.Options
@@ -158,7 +152,15 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if snap == "" {
-		return errors.New("up needs a snapshot directory, a NAME[:TAG] or an oci:// reference")
+		return usagef("up needs a snapshot directory, a NAME[:TAG] or an oci:// reference")
+	}
+	where, err := mode()
+	if err != nil {
+		return err
+	}
+	cfg, err := checkUp(snap, c, o)
+	if err != nil {
+		return err
 	}
 	o.Progress = progress.New(stdout, c.progress)
 	defer o.Progress.Close()
@@ -167,22 +169,17 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	gate, err := chooseMode(ctx, fs, &o, *mode, c.dockerSock)
+	gate, err := chooseMode(ctx, fs, &o, where, c.dockerSock)
 	if err != nil {
 		return err
 	}
 	if gate != nil {
 		defer func() { _ = gate.Close() }()
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 	// Before upFrom: a pull checks the snapshot against this host with them.
 	o.StateDir, o.DockerSocket, o.CUDAExecution, o.NoVerify = c.state, c.dockerSock, c.cudaExec, c.noVerify
 	o.CRIU, o.CUDACheckpoint, o.Threads, o.Serve, o.CPUTest = c.criu, c.helper, c.threads, true, c.cpuTest
-	o.DMTCP = c.dmtcp
-	o.CUDABackend = c.cudaBackend
+	o.DMTCP, o.CUDABackend = c.dmtcp, c.cudaBackend
 	snap, stopPull, err := upFrom(ctx, snap, &o, c.state, *accept, of, cfg)
 	if err != nil {
 		return err
@@ -198,6 +195,25 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	o.Progress.Printf("up completed")
 	return nil
+}
+
+// checkUp refuses what up would otherwise fail on only after a pull: a
+// value no flag takes and a directory that is not there.
+func checkUp(snap string, c common, o restore.Options) (config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return cfg, err
+	}
+	if err := c.check(); err != nil {
+		return cfg, err
+	}
+	if err := oneOf("canary", o.Canary, "bitwise", "tolerance", "warn", "off"); err != nil {
+		return cfg, err
+	}
+	if reference(snap, cfg) == "" {
+		_, err = os.Stat(snap)
+	}
+	return cfg, err
 }
 
 // upFrom is the snapshot directory up restores from: snap itself, or, for a
@@ -258,15 +274,17 @@ func startPull(ctx context.Context, ref string, o *restore.Options, state string
 	}
 }
 
-func runDown(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("down", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runDown(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("down")
 	state := fs.String("state-dir", DefaultState, "state directory")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
 	grace := fs.Duration("grace", 30*time.Second, "how long the engine gets to stop")
 	id, err := parse(fs, args)
-	if err != nil || id == "" {
-		return errors.Join(err, errors.New("down needs an instance id"))
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		return usagef("down needs an instance id; warmctl ps lists them")
 	}
 	name := run.ContainerName(id)
 	if raw, err := os.ReadFile(filepath.Join(*state, "restores", id, "instance.json")); err == nil {
@@ -286,7 +304,7 @@ func runDown(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	return nil
 }
 
-func registerUp(fs *flag.FlagSet, o *restore.Options) *string {
+func registerUp(fs *flag.FlagSet, o *restore.Options) func() (string, error) {
 	fs.StringVar(&o.ID, "id", "", "instance id (default: the snapshot's or the repository's name)")
 	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices (default: the first free GPUs of the snapshot's model)")
 	fs.StringVar(&o.Listen, "listen", "127.0.0.1:8000", "gateway address")
@@ -297,9 +315,9 @@ func registerUp(fs *flag.FlagSet, o *restore.Options) *string {
 	fs.BoolVar(&o.VerifyWeights, "verify-weights", false, "check each weights part's SHA-256 while reloading")
 	fs.BoolVar(&o.SyncWeights, "sync-weights", false, "reload the weights with synchronous copies, not pipelined ones")
 	fs.StringVar(&o.RunDir, "run-dir", restore.DefaultRunDir, "in place: the agent's config, sockets and CRIU work")
-	fs.Bool("wait", false, "accepted for compatibility")
-	fs.Duration("wait-timeout", 0, "accepted for compatibility")
-	return fs.String("mode", restore.ModeAuto, "where to restore: auto (in place in the warmctl runtime image, "+
+	fs.Bool("wait", false, compatibility)
+	fs.Duration("wait-timeout", 0, compatibility)
+	return modeFlags(fs, "where to restore: auto (in place in the warmctl runtime image, "+
 		"else through Docker), host or in-place (docs/kubernetes.md); in place the gateway defaults to "+
 		restore.DefaultPodListen)
 }
@@ -322,8 +340,11 @@ func hostProbe(sock string) restore.Probe {
 // rather than no answer, and takes the GPUs the device plugin gave the pod.
 func chooseMode(ctx context.Context, fs *flag.FlagSet, o *restore.Options, mode, sock string) (*restore.Gate, error) {
 	inPlace, reason, err := restore.Choose(ctx, mode, hostProbe(sock))
-	if err != nil || !inPlace {
+	if err != nil {
 		return nil, err
+	}
+	if !inPlace {
+		return nil, restore.CheckListen(o.Listen)
 	}
 	o.InPlace = true
 	o.Progress.Lines() // the engine writes to this terminal too
@@ -393,13 +414,12 @@ func indices(gpus []host.GPU) string {
 
 // runPs lists the instances recorded under <state>/restores with their
 // container's state; stopped ones only with --all.
-func runPs(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("ps", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runPs(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("ps")
 	state := fs.String("state-dir", DefaultState, "state directory")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
 	all := fs.Bool("all", false, "also list instances whose container is not running")
-	if _, err := parse(fs, args); err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
 	files, _ := filepath.Glob(filepath.Join(*state, "restores", "*", "instance.json"))
@@ -428,13 +448,15 @@ func runPs(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return tw.Flush()
 }
 
-func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runVerify(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("verify")
 	deep := fs.Bool("deep", false, "hash every file")
 	dir, err := parse(fs, args)
-	if err != nil || dir == "" {
-		return errors.Join(err, errors.New("verify needs a snapshot directory"))
+	if err != nil {
+		return err
+	}
+	if dir == "" {
+		return usagef("verify needs a snapshot directory")
 	}
 	m, err := manifest.Read(filepath.Join(dir, "manifest.json"))
 	if err != nil {
@@ -460,21 +482,21 @@ func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	return nil
 }
 
-func runCompress(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("compress", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if fs.NArg() != 2 {
-		return errors.New("compress needs a snapshot directory and a new directory for the compressed copy")
-	}
-	start := time.Now()
-	m, err := snapshot.Compress(ctx, fs.Arg(0), fs.Arg(1))
+func runCompress(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("compress")
+	dirs, err := positionals(fs, args)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "compressed %s into %s: %.2f GiB stored as %.2f GiB in %.1fs\n", fs.Arg(0), fs.Arg(1),
+	if len(dirs) != 2 {
+		return usagef("compress needs a snapshot directory and a new directory for the compressed copy")
+	}
+	start := time.Now()
+	m, err := snapshot.Compress(ctx, dirs[0], dirs[1])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "compressed %s into %s: %.2f GiB stored as %.2f GiB in %.1fs\n", dirs[0], dirs[1],
 		float64(m.Bytes())/(1<<30), float64(m.StoredBytes())/(1<<30), time.Since(start).Seconds())
 	return nil
 }
@@ -509,12 +531,11 @@ func recordSnapshot(state, dir string) error {
 	return err
 }
 
-func runGC(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("gc", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("gc")
 	state := fs.String("state-dir", DefaultState, "state directory")
 	dry := fs.Bool("dry-run", false, "only report")
-	if _, err := parse(fs, args); err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
 	keep := map[string]bool{}

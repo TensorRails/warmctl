@@ -1,4 +1,16 @@
-exit 1
+exit 0
 --- stdout
+Inspect the profiles `warmctl build` takes.
+
+Usage:
+  warmctl profile list|check [flags]
+  warmctl profile show|argv ID|FILE [flags]
+
+Examples:
+  warmctl profile list
+  warmctl profile show qwen3-8b-h100-tp1
+
+Flags:
+  --dir string
+        extra directory of profile YAML files
 --- stderr
-error: flag: help requested

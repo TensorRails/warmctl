@@ -41,7 +41,7 @@ func Choose(ctx context.Context, mode string, p Probe) (bool, string, error) {
 	case ModeHost:
 		return false, "", nil
 	case ModeInPlace:
-		return true, "restoring in place (--mode in-place)", nil
+		return true, "restoring in place, as asked (--in-place)", nil
 	case "", ModeAuto:
 	default:
 		return false, "", fmt.Errorf("--mode %q: want %s, %s or %s", mode, ModeAuto, ModeHost, ModeInPlace)
@@ -61,12 +61,13 @@ func Choose(ctx context.Context, mode string, p Probe) (bool, string, error) {
 	if dockerErr == nil {
 		return false, "", nil
 	}
-	hint := ""
+	pod := ""
 	if signs := p.Kubernetes(); len(signs) > 0 {
-		hint = "; this is a Kubernetes pod (" + strings.Join(signs, ", ") + ") running another image"
+		pod = " (this is a Kubernetes pod: " + strings.Join(signs, ", ") + ")"
 	}
-	return false, "", fmt.Errorf("docker not found (%v) and this is not the warmctl runtime image (no %s): "+
-		"install Docker, or run the warmctl image in Kubernetes%s", dockerErr, run.RuntimeFile, hint)
+	return false, "", fmt.Errorf("no answer from Docker: %w\n"+
+		"In a container without Docker%s, add --in-place; warmctl doctor --in-place checks it first.\n"+
+		"On a GPU host, install or start Docker", dockerErr, pod)
 }
 
 // KubernetesSigns are what kubelet leaves in a pod's container.

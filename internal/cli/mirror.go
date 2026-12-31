@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -17,16 +16,11 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/restore"
 )
 
-const mirrorUsage = "usage: warmctl mirror NAME|oci://REPO[:TAG] DESTINATION | warmctl mirror --catalog DESTINATION\n" +
-	"  DESTINATION: a directory (dir:/mnt/shared/warmctl or /mnt/shared/warmctl) or a registry namespace " +
-	"(oci://harbor.acme/warmctl)"
-
 // runMirror copies a model, or every model of the catalog, into another
 // registry or a directory: the platforms this host can restore, or all
 // with --all-platforms.
-func runMirror(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("mirror", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runMirror(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("mirror")
 	var f ociFlags
 	f.register(fs)
 	all := fs.Bool("all-platforms", false, "copy every platform, not only those this host can restore")
@@ -57,7 +51,7 @@ func runMirror(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		_, err := mirrorOne(ctx, src, namespace(pos[1])+"/"+repoName(src), choose, o)
 		return err
 	}
-	return errors.New(mirrorUsage)
+	return usagef("mirror needs a model and a destination, or --catalog and a destination")
 }
 
 // namespace reads a destination: dir:PATH or a path is a directory of OCI

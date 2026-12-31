@@ -15,10 +15,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/opencontainers/go-digest"
@@ -327,7 +329,7 @@ func download(ctx context.Context, target oras.Target, s store.Store, files []fi
 	o Options) error {
 	dl := &downloader{ctx: ctx, target: stallGuard{target, stallAfter}, s: s, dir: dir, arrivals: o.Arrivals,
 		got: got, seen: map[string]bool{}, waiting: map[string][]manifest.File{}, written: map[string]string{}}
-	defer dl.abort()
+	defer dl.abort(o)
 	for _, fl := range files {
 		if err := dl.schedule(fl); err != nil {
 			return err
@@ -425,7 +427,7 @@ func (dl *downloader) has(sha string) bool {
 // commit syncs what the pull wrote, makes it blobs of the store, and links
 // the files that waited for the store.
 func (dl *downloader) commit() error {
-	if err := dl.s.Sync(); err != nil {
+	if err := dl.s.Sync(dl.ctx); err != nil {
 		return err
 	}
 	for sha, name := range dl.written {
@@ -629,8 +631,18 @@ func (dl *downloader) schedulePieces(fl fileLayers) error {
 
 // abort keeps what a failed pull got for the next one: the blobs written,
 // once synced, become the store's, and each assembly stays to resume.
-func (dl *downloader) abort() {
-	synced := len(dl.written) > 0 && dl.s.Sync() == nil
+// After an interrupt that sync still runs, until another one: then the blobs
+// are given up. The caller cleans up either way.
+func (dl *downloader) abort(o Options) {
+	synced := false
+	if len(dl.written) > 0 {
+		ctx, stop := signal.NotifyContext(context.WithoutCancel(dl.ctx), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if dl.ctx.Err() != nil {
+			o.logf("interrupted: syncing what was pulled for the next pull to resume; interrupt again to drop it and quit")
+		}
+		synced = dl.s.Sync(ctx) == nil
+	}
 	for sha, name := range dl.written {
 		if !synced || dl.s.Claim(name, sha) != nil {
 			os.Remove(name)

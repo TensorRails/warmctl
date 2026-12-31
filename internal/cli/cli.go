@@ -5,9 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/TensorRails/warmctl/v2"
@@ -18,12 +19,13 @@ import (
 
 const usage = `usage: warmctl <command> [flags]
 
-  build         bake a warmed engine into a snapshot (aliases: snapshot, bake)
+  build         snapshot a warmed engine (aliases: snapshot, bake)
   up            serve a snapshot: a directory, a NAME[:TAG] of the registry or
                 oci://REGISTRY/REPO[:TAG], pulled first when needed (alias: restore)
   ps            list the instances serving on this host
   down          stop an instance (alias: stop)
-  images        list the snapshots on this host, or oci://REPO's tags (alias: ls)
+  images        list the snapshots on this host, or a model's tags in the
+                registry: images NAME (alias: ls)
   catalog       list the registry's models this host can restore
   push|pull     move snapshots through an OCI registry or a directory (dir:PATH)
   mirror        copy models into another registry or a directory (a shared cache)
@@ -35,8 +37,35 @@ const usage = `usage: warmctl <command> [flags]
   hardware      list the GPU models snapshots support and mark this host's
   profile       inspect profiles: list, check, show ID, argv ID
   agent         container side of build and up (internal)
-  version
+  version       print warmctl's version
+
+warmctl help COMMAND shows a command's arguments, flags and examples.
 `
+
+// aliases are the old and the short names of commands.
+var aliases = map[string]string{
+	"snapshot": "build", "bake": "build", "restore": "up", "stop": "down", "ls": "images",
+}
+
+// canonical is the name a command goes by in its help.
+func canonical(name string) string {
+	if of, ok := aliases[name]; ok {
+		return of
+	}
+	return name
+}
+
+// commandNames are the names a user may type, aliases left out.
+func commandNames() []string {
+	names := []string{"build", "profile", "version", "help"}
+	for name := range commands {
+		if aliases[name] == "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
 
 // commands are the commands that take the context, their arguments and both
 // streams, by name and alias.
@@ -67,7 +96,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 	}
 	var err error
 	switch args[0] {
-	case "version":
+	case "version", "--version":
 		fmt.Fprintln(stdout, "warmctl", version)
 	case "profile":
 		err = runProfile(args[1:], stdout)
@@ -77,37 +106,59 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		// The child of host.ProbePeers (internal).
 		err = host.RunPeerProbe(args[1:], stdout)
 	case "build", "snapshot", "bake":
-		err = runBuild(ctx, args[1:], stdout, stderr, version)
+		err = runBuild(ctx, args[1:], stdout, version)
 	case "help", "-h", "--help":
+		if len(args) > 1 && args[1] != "help" && !strings.HasPrefix(args[1], "-") {
+			return Run(ctx, []string{args[1], "--help"}, stdout, stderr, version)
+		}
 		fmt.Fprint(stdout, usage)
 	default:
 		cmd, ok := commands[args[0]]
 		if !ok {
-			fmt.Fprintf(stderr, "unknown command %q\n%s", args[0], usage)
+			fmt.Fprintf(stderr, "error: unknown command %q", args[0])
+			if near := nearest(args[0]); near != "" {
+				fmt.Fprintf(stderr, "; did you mean %q?", near)
+			}
+			fmt.Fprintln(stderr, "\n`warmctl help` lists the commands")
 			return 2
 		}
 		err = cmd(ctx, args[1:], stdout, stderr)
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, "error:", err)
-		return 1
+	return report(err, canonical(args[0]), stdout, stderr)
+}
+
+// report prints how the command ended, and its help if it was asked for,
+// and returns the exit code: 2 for a command line warmctl cannot take, 1
+// for a command that failed.
+func report(err error, command string, stdout, stderr io.Writer) int {
+	var help helpError
+	var use usageError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &help):
+		printHelp(stdout, help.fs)
+		return 0
+	case errors.As(err, &use):
+		fmt.Fprintf(stderr, "error: %v\n`warmctl %s --help` shows its arguments and flags\n", err, command)
+		return 2
 	}
-	return 0
+	fmt.Fprintln(stderr, "error:", err)
+	return 1
 }
 
 func runProfile(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("profile", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
+	fs := newFlags("profile")
 	dir := fs.String("dir", "", "extra directory of profile YAML files")
-	if err := fs.Parse(args); err != nil {
+	rest, err := profileArgs(positionals(fs, args))
+	if err != nil {
 		return err
-	}
-	rest := fs.Args()
-	if len(rest) == 0 {
-		return errors.New("profile list|check|show ID|argv ID")
 	}
 	var dirs []string
 	if *dir != "" {
+		if _, err := os.Stat(*dir); err != nil {
+			return fmt.Errorf("--dir: %w", err)
+		}
 		dirs = []string{*dir}
 	}
 	loader := profileLoader(dirs)
@@ -128,9 +179,6 @@ func runProfile(args []string, stdout io.Writer) error {
 	case "check":
 		return checkProfiles(loader, defaults, stdout)
 	case "show", "argv":
-		if len(rest) != 2 {
-			return fmt.Errorf("profile %s needs a profile id or YAML path", rest[0])
-		}
 		p, err := loader.Load(rest[1])
 		if err != nil {
 			return err
@@ -153,7 +201,31 @@ func runProfile(args []string, stdout io.Writer) error {
 			Warmup []profile.WarmupCase `json:"warmup_cases"`
 		}{launch, launch.WarmupCases()})
 	}
-	return fmt.Errorf("unknown profile command %q", rest[0])
+	return nil
+}
+
+// profileArgs checks profile's arguments: a command, and an id for those
+// that take one.
+func profileArgs(args []string, err error) ([]string, error) {
+	if err != nil {
+		return nil, err
+	}
+	if len(args) == 0 {
+		return nil, usagef("profile needs list, check, show ID or argv ID")
+	}
+	switch args[0] {
+	case "list", "check":
+		if len(args) > 1 {
+			return nil, unexpected(args[1])
+		}
+	case "show", "argv":
+		if len(args) != 2 {
+			return nil, usagef("profile %s needs one profile id or YAML path", args[0])
+		}
+	default:
+		return nil, usagef("unknown profile command %q", args[0])
+	}
+	return args, nil
 }
 
 func checkProfiles(loader profile.Loader, defaults profile.Profile, stdout io.Writer) error {
@@ -192,14 +264,13 @@ func checkProfiles(loader profile.Loader, defaults profile.Profile, stdout io.Wr
 }
 
 func runAgent(ctx context.Context, args []string, stderr io.Writer) error {
-	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("agent")
 	config := fs.String("config", "", "agent config written by the host")
-	if err := fs.Parse(args); err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
 	if *config == "" {
-		return errors.New("agent needs --config")
+		return usagef("agent needs --config")
 	}
 	return agent.Run(ctx, *config, stderr)
 }

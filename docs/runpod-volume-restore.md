@@ -88,7 +88,7 @@ export WARMCTL_PREFETCH_ORDER=together
 export DMTCP_RESTART_HUGEPAGES=1
 export DMTCP_RESTART_READERS=16
 export DMTCP_RESTART_MMAP=0
-warmctl up "$NETWORK_SNAPSHOT" --mode in-place --listen 0.0.0.0:8080
+warmctl up "$NETWORK_SNAPSHOT" --in-place --listen 0.0.0.0:8080
 ```
 
 Full SHA-256 verification and Python-tree deployment belong to preparation.

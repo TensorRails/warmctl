@@ -14,8 +14,10 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 )
 
 // Store is a blob directory.
@@ -311,8 +313,33 @@ func (s Store) Claim(name, digest string) error {
 }
 
 // Sync writes everything on the store's filesystem to disk, the files
-// Write left among it.
-func (s Store) Sync() error { return syncFS(s.Blobs()) }
+// Write left among it. It returns as soon as ctx ends.
+//
+// syncfs(2) cannot be interrupted and may take minutes: a process with a
+// thread in it does not exit, not even killed. So sync(1) makes the call
+// where the host has it, and is left behind when ctx ends.
+func (s Store) Sync(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if tool, err := exec.LookPath("sync"); err == nil && runtime.GOOS == "linux" {
+		cmd := exec.Command(tool, "-f", s.Blobs())
+		if cmd.Start() == nil {
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case <-ctx.Done():
+				_ = cmd.Process.Kill()
+				return ctx.Err()
+			case err := <-done:
+				if err == nil {
+					return nil
+				}
+			}
+		}
+	}
+	return syncFS(s.Blobs())
+}
 
 func syncFile(name string) error {
 	f, err := os.Open(name)

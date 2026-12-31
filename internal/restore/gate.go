@@ -2,8 +2,11 @@ package restore
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/gateway"
@@ -29,7 +32,7 @@ func OpenGate(listen string, t *gateway.TLS, runDir string, p *progress.Log) (*G
 	}
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
-		return nil, err
+		return nil, listenError(listen, err)
 	}
 	l = t.Listen(l)
 	gw := gateway.New(filepath.Join(runDir, "io", "inference.sock"), func() {
@@ -43,6 +46,24 @@ func OpenGate(listen string, t *gateway.TLS, runDir string, p *progress.Log) (*G
 	}()
 	p.Printf("gateway on %s: not ready", t.URL(g.addr))
 	return g, nil
+}
+
+// CheckListen refuses an address the gateway could not take. A host restore
+// opens it only once the engine is ready, after the pull; until then a client
+// is refused, not kept waiting.
+func CheckListen(listen string) error {
+	l, err := net.Listen("tcp", listen)
+	if err != nil {
+		return listenError(listen, err)
+	}
+	return l.Close()
+}
+
+func listenError(listen string, err error) error {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return fmt.Errorf("--listen %s: the address is in use; choose another one", listen)
+	}
+	return fmt.Errorf("--listen %s: %w", listen, err)
 }
 
 // Addr is where the gate listens.

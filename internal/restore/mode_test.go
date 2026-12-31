@@ -35,7 +35,7 @@ func TestChooseMode(t *testing.T) {
 	}{
 		// 1. An explicit mode wins over the marker and over Docker.
 		{"host forced in the image", ModeHost, probe(true, false), false, "", ""},
-		{"in place forced on a Docker host", ModeInPlace, probe(false, true), true, "--mode in-place", ""},
+		{"in place forced on a Docker host", ModeInPlace, probe(false, true), true, "as asked (--in-place)", ""},
 		// 2. The runtime image's marker: in place, Docker or not.
 		{"image", ModeAuto, probe(true, false), true, "warmctl runtime image v2.0.0-beta.4", ""},
 		{"image with a Docker socket", "", probe(true, true), true, "restoring in place", ""},
@@ -45,9 +45,9 @@ func TestChooseMode(t *testing.T) {
 		{"host", ModeAuto, probe(false, true), false, "", ""},
 		{"host that looks like a pod", ModeAuto, probe(false, true, "kubepods cgroup"), false, "", ""},
 		// 4. Neither: no guess from missing Docker or from a pod's signs.
-		{"bare host", ModeAuto, probe(false, false), false, "", "install Docker, or run the warmctl image in Kubernetes"},
+		{"bare host", ModeAuto, probe(false, false), false, "", "In a container without Docker, add --in-place"},
 		{"pod of another image", ModeAuto, probe(false, false, "service account"), false, "",
-			"Kubernetes pod (service account) running another image"},
+			"without Docker (this is a Kubernetes pod: service account), add --in-place"},
 		{"unknown mode", "pod", probe(true, true), false, "", "want auto, host or in-place"},
 	} {
 		inPlace, reason, err := Choose(ctx, c.mode, c.probe)

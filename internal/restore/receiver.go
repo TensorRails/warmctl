@@ -300,6 +300,9 @@ func ModelDir(given string, m manifest.Manifest) (string, error) {
 		m.Profile.Model.MountPath(), m.Launch.ModelDir)
 }
 
+// OldCUDAExecutions are names of --cuda-execution modes scripts still pass.
+var OldCUDAExecutions = []string{"serial-v1", "tp8-independent-workers-v1"}
+
 // Parallel decides whether the workers' CUDA restores run concurrently:
 // only when no collective keeps peer memory mapped between them, unless
 // the operator forces serial.

@@ -1,13 +1,25 @@
-exit 1
+exit 0
 --- stdout
+Copy models from the registry to another one or to a directory. DESTINATION is a registry
+namespace (oci://harbor.acme/warmctl) or a directory (/mnt/shared/warmctl).
+
+Usage:
+  warmctl mirror NAME|oci://REPO[:TAG] DESTINATION [flags]
+  warmctl mirror --catalog DESTINATION [flags]
+
+Examples:
+  warmctl mirror qwen3-8b /mnt/shared/warmctl
+  warmctl mirror --catalog --all-platforms oci://harbor.acme/warmctl
+
+Flags:
+  --catalog
+        copy every model of the registry's catalog, and the catalog
+  --all-platforms
+        copy every platform, not only those this host can restore
+
+Other flags:
+  --concurrency int
+        blobs transferred at once (0: 64)
+  --plain-http
+        talk to the registry over plain HTTP
 --- stderr
-Usage of mirror:
-  -all-platforms
-    	copy every platform, not only those this host can restore
-  -catalog
-    	copy every model of the registry's catalog, and the catalog
-  -concurrency int
-    	blobs transferred at once (0: 64)
-  -plain-http
-    	talk to the registry over plain HTTP
-error: flag: help requested

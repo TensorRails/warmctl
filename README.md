@@ -42,7 +42,7 @@ them on H100 and H200. Any other model vLLM serves with sleep mode, build
 yourself ([tutorial](https://warmctl.io/docs/tutorials/build-your-own/)):
 
 ```bash
-warmctl build --profile qwen3-8b-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b
+warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b
 warmctl push /snaps/qwen3-8b ghcr.io/you/qwen3-8b
 warmctl up ghcr.io/you/qwen3-8b
 ```
