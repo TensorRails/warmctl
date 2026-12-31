@@ -119,9 +119,10 @@ fingerprint, and a canary prompt must get the original engine's answer
 ## Kubernetes
 
 The warmctl runtime image, `registry.warmctl.io/warmctl/runtime:latest`
-(anonymous pull; pin a release tag such as `:v2.0.0-beta.23` for a cluster
-that must not change under you), is the catalog's vLLM image with warmctl on
-top (`make pod-image` builds it).
+(anonymous pull; pin a release tag such as `:v2.0.0-beta.25` for a cluster
+that must not change under you), is vLLM v0.36.0 with warmctl on top
+(`make pod-image` builds it). Models with no snapshot for that vLLM yet need
+`:v2.0.0-beta.23` ([docs/kubernetes.md](docs/kubernetes.md#the-image)).
 In a privileged pod it runs the same `warmctl up NAME` and restores in place,
 with readiness on `/health`:
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.25 — 2027-01-01
 
 - A model's repository holds snapshots for several engine images side by side.
   A push replaces only the snapshot of the same platform, driver, backend and
@@ -8,6 +8,9 @@
   (`1xh100-80gb-sxm-580.196.07-1f5fbcbf`). In the runtime image `up NAME` takes the
   snapshot built in that image's base, through Docker the newest one. Runtime images
   up to v2.0.0-beta.24 take the first that fits the GPUs, which stays the older one.
+- The runtime image's `latest` moves to vLLM v0.36.0. It restores the catalog's
+  snapshots built on that vLLM; models that have only older ones, among them
+  gpt-oss-120b, need `runtime:v2.0.0-beta.23`, which the Kubernetes examples now pin.
 
 ## v2.0.0-beta.24 — 2026-12-31
 

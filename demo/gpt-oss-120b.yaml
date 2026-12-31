@@ -34,7 +34,8 @@ spec:
       terminationGracePeriodSeconds: 10
       containers:
         - name: warmctl
-          image: registry.warmctl.io/warmctl/runtime:latest
+          # the release whose vLLM the model's snapshot was built in
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           imagePullPolicy: IfNotPresent
           args: [up, gpt-oss-120b]
           env:

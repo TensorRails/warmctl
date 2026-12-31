@@ -24,16 +24,17 @@ spec:
         nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
       initContainers:
         - name: io-uring
-          image: registry.warmctl.io/warmctl/runtime:latest
+          # the release whose vLLM the model's snapshot was built in
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           command: [/bin/sh, -c, "echo 2 > /proc/sys/kernel/io_uring_disabled"]
           securityContext: {privileged: true}
         - name: version
-          image: registry.warmctl.io/warmctl/runtime:latest
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           args: [version]
       containers:
         # Keeps the pod, and so the image, on the node.
         - name: hold
-          image: registry.warmctl.io/warmctl/runtime:latest
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           command: [/usr/local/bin/tini, --, /bin/sleep, infinity]
           resources:
             requests: {cpu: 10m, memory: 16Mi}

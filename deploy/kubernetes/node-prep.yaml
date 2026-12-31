@@ -18,25 +18,26 @@ spec:
         nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
       initContainers:
         - name: io-uring
-          image: registry.warmctl.io/warmctl/runtime:latest
+          # the release whose vLLM the model's snapshot was built in
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           command: [/bin/sh, -c, "echo 2 > /proc/sys/kernel/io_uring_disabled"]
           securityContext: {privileged: true}
         - name: pull
-          image: registry.warmctl.io/warmctl/runtime:latest
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           # By platform tag, as `warmctl catalog --all` lists it (choosing
           # from the index would need the GPUs). It restores on any 580.x.
           args: [pull, "gpt-oss-120b:2xh100-80gb-sxm-580.173.02"]
           volumeMounts:
             - {name: snapshots, mountPath: /var/lib/warmctl}
         - name: page-cache
-          image: registry.warmctl.io/warmctl/runtime:latest
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           command: [/bin/sh, -c, "find /var/lib/warmctl/pulled -type f -exec cat {} + > /dev/null"]
           volumeMounts:
             - {name: snapshots, mountPath: /var/lib/warmctl}
       containers:
         # Keeps the pod, and so the image, on the node.
         - name: hold
-          image: registry.warmctl.io/warmctl/runtime:latest
+          image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
           command: [/usr/local/bin/tini, --, /bin/sleep, infinity]
       volumes:
         - name: snapshots
