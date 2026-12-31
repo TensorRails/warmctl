@@ -22,4 +22,7 @@ Other flags:
         blobs transferred at once (0: 64)
   --plain-http
         talk to the registry over plain HTTP
+  --progress string
+        progress format: auto (transfers drawn in place on a terminal, plain elsewhere),
+        plain (lines only) or jsonl (default auto)
 --- stderr

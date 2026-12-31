@@ -23,17 +23,22 @@ func runMirror(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("mirror")
 	var f ociFlags
 	f.register(fs)
+	var format string
+	checkProgress := progressFlag(fs, &format)
 	all := fs.Bool("all-platforms", false, "copy every platform, not only those this host can restore")
 	catalog := fs.Bool("catalog", false, "copy every model of the registry's catalog, and the catalog")
 	pos, err := positionals(fs, args)
 	if err != nil {
 		return err
 	}
+	if err := checkProgress(); err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	p := progress.New(stdout, progress.Auto)
+	p := progress.New(stdout, format)
 	defer p.Close()
 	o := f.options(p)
 	var choose func(manifest.Manifest) error

@@ -5,8 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
 )
 
@@ -14,12 +16,16 @@ import (
 // leaves it out.
 const compatibility = "accepted for compatibility"
 
+// testFlag is for warmctl's own end-to-end tests; help leaves it out too.
+const testFlag = "test-cpu"
+
 // helpText is what `warmctl CMD --help` says above the flags.
 type helpText struct {
 	about    string
 	usage    []string
 	examples []string
 	common   []string // the flags to show first, in this order
+	hidden   []string // flags that are taken and do nothing for this command
 }
 
 var helpTexts = map[string]helpText{
@@ -27,10 +33,11 @@ var helpTexts = map[string]helpText{
 		about: "Start vLLM with a profile, warm it up and snapshot it into a directory.",
 		usage: []string{"--profile ID|FILE --model-dir DIR --output DIR [flags]"},
 		examples: []string{
-			"warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b",
+			"warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b",
 			"warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b",
 		},
 		common: []string{"profile", "model-dir", "output", "gpus", "set", "in-place", "compress", "progress"},
+		hidden: []string{"cuda-execution"},
 	},
 	"up": {
 		about: "Serve a snapshot, pulling it first when needed. It stays in the foreground until Ctrl-C\n" +
@@ -74,7 +81,7 @@ var helpTexts = map[string]helpText{
 		about:    "Download a snapshot and print its directory. `warmctl up NAME` pulls by itself.",
 		usage:    []string{"NAME[:TAG]|oci://REGISTRY/REPO[:TAG]|dir:PATH [flags]"},
 		examples: []string{"warmctl pull qwen3-8b", "warmctl pull ghcr.io/you/qwen3-8b --output /snaps/qwen3-8b"},
-		common:   []string{"output", "in-place"},
+		common:   []string{"output", "in-place", "progress"},
 	},
 	"mirror": {
 		about: "Copy models from the registry to another one or to a directory. DESTINATION is a registry\n" +
@@ -202,6 +209,15 @@ func oneOf(name, value string, want ...string) error {
 	return usagef("--%s %q: want %s or %s", name, value, strings.Join(want[:last], ", "), want[last])
 }
 
+// progressFlag registers --progress and returns its check, once parsed.
+func progressFlag(fs *flag.FlagSet, format *string) (check func() error) {
+	fs.StringVar(format, "progress", progress.Auto, "progress format: auto (transfers drawn in place on a "+
+		"terminal, plain elsewhere), plain (lines only) or jsonl")
+	return func() error {
+		return oneOf("progress", *format, progress.Auto, progress.Plain, progress.JSONL)
+	}
+}
+
 // modeFlags registers --mode and --in-place, its short form, and returns
 // the mode they ask for once parsed.
 func modeFlags(fs *flag.FlagSet, usage string) func() (string, error) {
@@ -244,7 +260,7 @@ func printHelp(w io.Writer, fs *flag.FlagSet) {
 		}
 	}
 	fs.VisitAll(func(f *flag.Flag) {
-		if !shown[f.Name] && f.Usage != compatibility {
+		if !shown[f.Name] && f.Usage != compatibility && f.Name != testFlag && !slices.Contains(h.hidden, f.Name) {
 			other = append(other, f)
 		}
 	})

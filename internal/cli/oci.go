@@ -43,11 +43,16 @@ func runPush(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("push")
 	var f ociFlags
 	f.register(fs)
+	var format string
+	checkProgress := progressFlag(fs, &format)
 	chunk := fs.String("chunk-size", "0", "upload blobs larger than this in chunks of this size, e.g. 64MiB "+
 		"(0: whole blobs, chunks only after the registry refuses one as too large)")
 	piece := fs.String("piece-size", "64MiB", "split files larger than this into layers of this size")
 	pos, err := positionals(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := checkProgress(); err != nil {
 		return err
 	}
 	cfg, err := config.Load()
@@ -65,7 +70,7 @@ func runPush(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if err != nil || pieceSize <= 0 {
 		return fmt.Errorf("--piece-size: %q is not a positive size", *piece)
 	}
-	p := progress.New(stdout, progress.Auto)
+	p := progress.New(stdout, format)
 	defer p.Close()
 	o := f.options(p)
 	o.ChunkSize, o.PieceSize = size, pieceSize
@@ -133,10 +138,12 @@ func parseSize(s string) (int64, error) {
 	return v * mult, nil
 }
 
-func runPull(ctx context.Context, args []string, stdout, _ io.Writer) error {
+func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("pull")
 	var f ociFlags
 	f.register(fs)
+	var format string
+	checkProgress := progressFlag(fs, &format)
 	state := fs.String("state-dir", DefaultState, "state directory (blob store)")
 	output := fs.String("output", "", "snapshot directory to create (default: <state>/pulled/<digest>)")
 	mode := modeFlags(fs, "where the snapshot will restore, as up's --mode: of an index's "+
@@ -146,6 +153,9 @@ func runPull(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs.StringVar(&tools.Dir, "dmtcp-dir", tools.Dir, "directory of DMTCP's programs, for the dmtcp backend")
 	pos, err := positionals(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := checkProgress(); err != nil {
 		return err
 	}
 	where, err := mode()
@@ -175,7 +185,8 @@ func runPull(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		}
 		return restore.Fits(ctx, m.Hardware)
 	}
-	p := progress.New(stdout, progress.Auto)
+	// stdout is the directory alone, for DIR=$(warmctl pull NAME).
+	p := progress.New(stderr, format)
 	defer p.Close()
 	po := f.options(p)
 	dir, err := pullSnapshot(ctx, reference(pos[0], cfg), *output, *state, po, fits, cfg)
@@ -343,13 +354,8 @@ func runImages(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		}
 		return err
 	}
-	raw, _ := os.ReadFile(filepath.Join(*state, "snapshots.txt"))
-	seen, listed := map[string]bool{}, false
-	for _, dir := range strings.Fields(string(raw)) {
-		if seen[dir] {
-			continue
-		}
-		seen[dir] = true
+	listed := false
+	for _, dir := range recordedSnapshots(*state) {
 		if m, err := manifest.Read(filepath.Join(dir, "manifest.json")); err == nil {
 			fmt.Fprintf(stdout, "%s\t%s\n", dir, snapshot.Describe(m))
 			listed = true
