@@ -1,13 +1,27 @@
 name: runtime image
+run-name: copy ${{ inputs.repo }} ${{ inputs.tag }}
 on:
   workflow_dispatch:
+    inputs:
+      src: {required: true, type: string}
+      repo: {required: true, type: string}
+      tag: {required: true, type: string}
+      digest: {required: true, type: string}
 permissions:
   contents: read
+env:
+  SRC: ${{ inputs.src }}
+  REPO: ${{ inputs.repo }}
+  TAG: ${{ inputs.tag }}
+  DIGEST: ${{ inputs.digest }}
 jobs:
-  copy:
+  blobs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
+    timeout-minutes: 40
+    strategy:
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -15,19 +29,23 @@ jobs:
         with:
           go-version: "1.26.x"
       - run: go build -o "$RUNNER_TEMP/copy" ./cmd/zz-copy
-      - name: Copy the pinned snapshot
+      - name: Copy
         env:
           WARMCTL_REGISTRY_AUTH: ${{ secrets.WARMCTL_REGISTRY_AUTH }}
+          PART: ${{ matrix.part }}
         run: |
           export DOCKER_CONFIG="$RUNNER_TEMP/auth"
           mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           (umask 077; jq -ec 'select((.auths | keys) == ["registry.warmctl.io"])' <<< "$WARMCTL_REGISTRY_AUTH" > "$DOCKER_CONFIG/config.json")
           for try in 1 2 3; do
-            "$RUNNER_TEMP/copy" oci://89.169.108.140:5001/pub/qwen3-0.6b 1xh100-80gb-sxm-580.196.07-1f5fbcbf \
-              sha256:f73f06742e5b5d30247f4d2e6064cb74863a3ae334139c4dc2f8a433805bc8de \
-              oci://registry.warmctl.io/warmctl/qwen3-0.6b && exit 0
+            "$RUNNER_TEMP/copy" "oci://$SRC/pub/$REPO" "$TAG" "$DIGEST" "oci://registry.warmctl.io/warmctl/$REPO" && exit 0
             sleep 15
           done
           exit 1
-      - if: always()
-        run: rm -rf "$RUNNER_TEMP/auth"
+  index:
+    needs: blobs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency: {group: "index-${{ inputs.repo }}", cancel-in-progress: false}
+    steps: *steps

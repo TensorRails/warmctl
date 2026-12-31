@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/TensorRails/warmctl/v2/internal/oci"
 )
@@ -27,8 +28,11 @@ func run(src, tag, digest, dst string) error {
 	if err != nil {
 		return err
 	}
-	_, err = oci.Mirror(ctx, from, tag, to, nil, oci.Options{Concurrency: 16,
-		Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }})
+	o := oci.Options{Concurrency: 24, Log: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }}
+	if part, err := strconv.Atoi(os.Getenv("PART")); err == nil {
+		return oci.MirrorBlobs(ctx, from, tag, to, part, 6, o)
+	}
+	_, err = oci.Mirror(ctx, from, tag, to, nil, o)
 	return err
 }
 
