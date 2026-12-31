@@ -83,72 +83,6 @@ func (c *common) check() error {
 		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
 }
 
-// prepareInPlace fits a build to the container it runs in.
-func prepareInPlace(ctx context.Context, o *snapshot.Options) (err error) {
-	o.Progress.Lines() // the engine writes to this terminal too
-	if o.GPUs == "" {
-		o.Among, err = restore.PodGPUs(ctx)
-	}
-	return err
-}
-
-func runBuild(ctx context.Context, args []string, stdout io.Writer, version string) error {
-	fs := newFlags("build")
-	var c common
-	c.register(fs)
-	var o snapshot.Options
-	var sets, dirs list
-	fs.StringVar(&o.Profile, "profile", "", "profile id or YAML file")
-	fs.Var(&dirs, "profile-dir", "extra directory of profile YAML files (repeatable)")
-	fs.StringVar(&o.ModelDir, "model-dir", "", "model directory on this host")
-	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices, e.g. 0-7 (default: the first free GPUs of a model the profile lists)")
-	fs.StringVar(&o.Output, "output", "", "snapshot directory to create")
-	fs.StringVar(&o.ID, "id", "", "run id (default: the output's name)")
-	fs.Var(&sets, "set", "profile override vllm.<flag>=<value>, env.<NAME>=<value> or ipc=<mode> (repeatable)")
-	fs.Int64Var(&o.PartBytes, "part-bytes", 1<<30, "size of a weights part")
-	fs.DurationVar(&o.ReadyTimeout, "ready-timeout", 90*time.Minute, "how long the engine may take to load")
-	fs.StringVar(&o.Cuinterpose, "cuinterpose", "", "cuInterpose build directory (default: cuinterpose/ next to warmctl)")
-	fs.BoolVar(&o.InPlace, "in-place", false, "bake in this container, without Docker (a pod without privileges: "+
-		"docs/dmtcp.md)")
-	fs.StringVar(&o.Backend, "backend", host.BackendAuto, "how the process tree is snapshotted: "+
-		"auto (DMTCP in place, else CRIU), criu or dmtcp")
-	fs.BoolVar(&o.Compress, "compress", false, "store the process images and weights as zstd frames, for a snapshot "+
-		"restored from network storage (up decodes them as it stages a local copy)")
-	if err := flagsOnly(fs, args); err != nil {
-		return err
-	}
-	if o.Profile == "" || o.ModelDir == "" || o.Output == "" {
-		return usagef("build needs --profile, --model-dir and --output")
-	}
-	if err := errors.Join(c.check(),
-		oneOf("backend", o.Backend, host.BackendAuto, host.BackendCRIU, host.BackendDMTCP)); err != nil {
-		return err
-	}
-	if o.ID == "" {
-		o.ID = filepath.Base(o.Output)
-	}
-	o.Output, _ = filepath.Abs(o.Output)
-	o.ModelDir, _ = filepath.Abs(o.ModelDir)
-	o.Set, o.ProfileDirs, o.StateDir, o.DockerSocket = sets, dirs, c.state, c.dockerSock
-	o.CRIU, o.CUDACheckpoint, o.NoVerify, o.Threads, o.Version = c.criu, c.helper, c.noVerify, c.threads, version
-	o.CPUTest, o.CUDABackend, o.DMTCP = c.cpuTest, c.cudaBackend, c.dmtcp
-	o.Progress = progress.New(stdout, c.progress)
-	defer o.Progress.Close()
-	if o.InPlace {
-		if err := prepareInPlace(ctx, &o); err != nil {
-			return err
-		}
-	}
-	m, err := snapshot.Run(ctx, o)
-	if err != nil {
-		o.Progress.Printf("snapshot failed: %v", err)
-		return err
-	}
-	_ = recordSnapshot(c.state, o.Output)
-	o.Progress.Printf("snapshot completed: %s", snapshot.Describe(m))
-	return nil
-}
-
 func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("up")
 	var c common
@@ -339,7 +273,7 @@ func registerUp(fs *flag.FlagSet, o *restore.Options) func() (string, error) {
 	fs.StringVar(&o.RunDir, "run-dir", restore.DefaultRunDir, "in place: the agent's config, sockets and CRIU work")
 	fs.Bool("wait", false, compatibility)
 	fs.Duration("wait-timeout", 0, compatibility)
-	return modeFlags(fs, "where to restore: auto (in place in the warmctl runtime image, "+
+	return modeFlags(fs, "restore", "where to restore: auto (in place in the warmctl runtime image, "+
 		"else through Docker), host or in-place (docs/kubernetes.md); in place the gateway defaults to "+
 		restore.DefaultPodListen)
 }

@@ -146,7 +146,7 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	checkProgress := progressFlag(fs, &format)
 	state := fs.String("state-dir", DefaultState, "state directory (blob store)")
 	output := fs.String("output", "", "snapshot directory to create (default: <state>/pulled/<digest>)")
-	mode := modeFlags(fs, "where the snapshot will restore, as up's --mode: of an index's "+
+	mode := modeFlags(fs, "restore", "where the snapshot will restore, as up's --mode: of an index's "+
 		"entries, one this host can restore that way (auto, host or in-place)")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
 	tools := dmtcp.DefaultTools()

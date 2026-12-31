@@ -23,7 +23,7 @@ socket, and with `--in-place` elsewhere. It only reads, so it can run before or 
 
 ```bash
 # In a pod running the warmctl runtime image:
-warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /nv/models/qwen3-8b --output /snap/q8 --compress
+warmctl build qwen3-8b-a40-tp1 --model-dir /nv/models/qwen3-8b --output /snap/q8 --compress
 rsync -a --exclude manifest.json /snap/q8/ /nv/snap/q8/ && cp /snap/q8/manifest.json /nv/snap/q8/
 # In any other pod of the same image, GPU model and driver:
 warmctl up /nv/snap/q8 --in-place        # or up NAME: the index entry this host can restore

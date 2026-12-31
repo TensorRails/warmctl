@@ -30,14 +30,18 @@ type helpText struct {
 
 var helpTexts = map[string]helpText{
 	"build": {
-		about: "Start vLLM with a profile, warm it up and snapshot it into a directory.",
-		usage: []string{"--profile ID|FILE --model-dir DIR --output DIR [flags]"},
+		about: "Start vLLM, warm it up and snapshot it into a directory that `warmctl up` serves. Give it a\n" +
+			"model's directory, or a profile with settings tuned for a model and a GPU. Flags of\n" +
+			"`vllm serve` go after --.",
+		usage: []string{"MODEL_DIR [flags] [-- VLLM_FLAGS]", "PROFILE_ID|FILE.yaml --model-dir DIR [flags] [-- VLLM_FLAGS]"},
 		examples: []string{
-			"warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b",
-			"warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b",
+			"warmctl build /models/my-llama",
+			"warmctl build /models/my-llama-70b --output /snaps/llama -- --tensor-parallel-size 4 --max-model-len 32768",
+			"warmctl build qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b",
+			"warmctl build /models/my-llama --print-profile > my-llama.yaml    # to edit and keep in git",
 		},
-		common: []string{"profile", "model-dir", "output", "gpus", "set", "in-place", "compress", "progress"},
-		hidden: []string{"cuda-execution"},
+		common: []string{"model-dir", "output", "gpus", "in-place", "print-profile", "compress", "progress"},
+		hidden: []string{"cuda-execution", "backend"},
 	},
 	"up": {
 		about: "Serve a snapshot, pulling it first when needed. It stays in the foreground until Ctrl-C\n" +
@@ -218,11 +222,11 @@ func progressFlag(fs *flag.FlagSet, format *string) (check func() error) {
 	}
 }
 
-// modeFlags registers --mode and --in-place, its short form, and returns
+// modeFlags, for a command that does (say, "restore"), registers --mode and --in-place, its short form, and returns
 // the mode they ask for once parsed.
-func modeFlags(fs *flag.FlagSet, usage string) func() (string, error) {
+func modeFlags(fs *flag.FlagSet, does, usage string) func() (string, error) {
 	mode := fs.String("mode", restore.ModeAuto, usage)
-	inPlace := fs.Bool("in-place", false, "restore in this container, without Docker: the same as --mode in-place")
+	inPlace := fs.Bool("in-place", false, does+" in this container, without Docker: the same as --mode in-place")
 	return func() (string, error) {
 		if err := oneOf("mode", *mode, restore.ModeAuto, restore.ModeHost, restore.ModeInPlace); err != nil {
 			return "", err
