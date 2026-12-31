@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.21 — 2026-12-31
 
 - `warmctl doctor` checks the in-place mode where there is no Docker socket,
   such as in a RunPod pod, or with `--in-place`: bundled DMTCP, CUDA
