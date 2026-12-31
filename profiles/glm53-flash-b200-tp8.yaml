@@ -11,7 +11,6 @@ vllm:
   max-num-batched-tokens: 8192
   kv-cache-memory-bytes: 103079215104
   quantization: fp8
-  mamba-cache-mode: align
   enable-chunked-prefill: true
   enable-auto-tool-choice: true
   tool-call-parser: glm47

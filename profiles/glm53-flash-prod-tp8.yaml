@@ -17,7 +17,6 @@ vllm:
   # state, ~5.8 headroom.
   kv-cache-memory-bytes: 27917287424
   quantization: fp8
-  mamba-cache-mode: align
   enable-chunked-prefill: true
   enable-auto-tool-choice: true
   tool-call-parser: glm47

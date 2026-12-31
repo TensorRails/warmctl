@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `qwen4-35b-a3b-h200-tp1` and `qwen38-27b-h100-tp1`: profiles for
+  Qwen4-35B-A3B FP8 on one H200 and Qwen3.8-27B FP8 on one H100.
+- Profiles on the default image no longer pass `--mamba-cache-mode`, which vLLM
+  v0.36.0 dropped: `build` of the Qwen3.6, Qwen3.8, Nemotron 3.5 and GLM-5.3
+  Flash profiles failed with "unrecognized arguments".
+
 ## v2.0.0-beta.25 — 2027-01-01
 
 - A model's repository holds snapshots for several engine images side by side.

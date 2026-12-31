@@ -13,7 +13,6 @@ vllm:
   kv-cache-memory-bytes: 51539607552
   enable-chunked-prefill: true
   limit-mm-per-prompt: {image: 0, video: 0}
-  mamba-cache-mode: align
 graphs:
   mode: FULL_AND_PIECEWISE
   decode_batches: [1, 2, 4, 8, 16, 24, 32, 48, 64]
