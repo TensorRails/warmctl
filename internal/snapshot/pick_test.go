@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -43,14 +44,16 @@ func TestPickGPUs(t *testing.T) {
 	}
 }
 
-func TestContextHint(t *testing.T) {
-	log := "ValueError: To serve at least one request with the models's max seq len (131072), (16.00 GiB KV cache is " +
-		"needed, which is larger than the available KV cache memory (4.10 GiB). Based on the available memory, the " +
-		"estimated maximum model length is 33584. Try increasing `gpu_memory_utilization`"
-	if got := contextHint(log); !strings.Contains(got, "-- --max-model-len 33584,") {
-		t.Errorf("%q", got)
+func TestWithHint(t *testing.T) {
+	log := "ValueError: To serve at least one request with the model's max seq len (40960), (5.62 GiB KV cache is " +
+		"needed, which is larger than the available KV cache memory (1.96 GiB). Based on the available memory, the " +
+		"estimated maximum model length is 14288. Try increasing `gpu_memory_utilization`"
+	exited := errors.New("engine exited")
+	if err := withHint(exited, log); !errors.Is(err, exited) ||
+		!strings.HasSuffix(err.Error(), "up to `-- --max-model-len 14288`, or on more GPUs") {
+		t.Errorf("%v", err)
 	}
-	if got := contextHint("engine ready"); got != "" {
-		t.Errorf("%q", got)
+	if err := withHint(exited, "engine ready"); err != exited {
+		t.Errorf("%v", err)
 	}
 }
