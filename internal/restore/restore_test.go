@@ -389,6 +389,8 @@ func TestFitsRuntime(t *testing.T) {
 	}
 	if err := fitsRuntime(m, marker+".none"); err != nil {
 		t.Fatalf("without a marker: %v", err)
+	}
+}
 
 // A snapshot built on an active NVLink fabric (nvidia-fabricmanager) needs an
 // active fabric on restore; a non-fabric snapshot restores on both.
