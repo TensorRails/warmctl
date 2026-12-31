@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.24 — 2026-12-31
 
 - cuInterpose is v0.4.1 (was v0.2.0-rc.2). From NVIDIA's changes: allocations
   that cannot be exported but that another GPU maps are restored, an export
