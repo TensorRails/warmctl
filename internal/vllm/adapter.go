@@ -60,10 +60,11 @@ type Table struct {
 
 // Prepared is warmctl_sleep_prepare of one rank.
 type Prepared struct {
-	Rank        int      `json:"rank"`
-	Collectives []string `json:"collectives"`
-	Detached    bool     `json:"detached"`
-	NCCLMode    string   `json:"nccl_mode"`
+	Rank               int      `json:"rank"`
+	Collectives        []string `json:"collectives"`
+	Detached           bool     `json:"detached"`
+	NCCLMode           string   `json:"nccl_mode"`
+	DroppedBackupBytes int64    `json:"dropped_backup_bytes,omitempty"`
 }
 
 // Reloaded is warmctl_reload_pool of one rank. Read and Copy are summed over

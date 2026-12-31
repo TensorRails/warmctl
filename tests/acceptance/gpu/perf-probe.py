@@ -8,8 +8,8 @@ import subprocess
 import sys
 import time
 
-IMAGE = os.environ.get('PERF_IMAGE', 'vllm/vllm-openai:cu134-nightly@sha256:'
-                       'ad9dc6397abc878d8e764daa39e16bdc7f1ecf9fb3d0283c076530b299c31ad0')
+IMAGE = os.environ.get('PERF_IMAGE', 'vllm/vllm-openai:v0.36.0-x86_64-zstd@sha256:'
+                       'ae259fb265ab5d07f3f62e55ae36a589f0d2adc5e522b450ca62feadc5681717')
 # (name, input tokens, output tokens, concurrency)
 SCENARIOS = [
     ('chat', 2048, 512, 1), ('chat', 2048, 512, 16), ('chat', 2048, 512, 64),

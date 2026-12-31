@@ -61,6 +61,13 @@ func (b *bake) sleep(ctx context.Context) error {
 	if b.prepared, err = prepare(ctx); err != nil {
 		return err
 	}
+	var droppedBackups int64
+	for _, p := range b.prepared {
+		droppedBackups += p.DroppedBackupBytes
+	}
+	if droppedBackups > 0 {
+		b.p.Printf("dropped %.2f GiB of weights CPU backups kept by sleep(2)", float64(droppedBackups)/(1<<30))
+	}
 	b.p.Printf("engine asleep; %d released segments dropped; collectives detached: %t", dropped, b.detached())
 	return nil
 }

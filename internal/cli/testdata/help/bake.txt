@@ -53,6 +53,8 @@ Other flags:
         Docker socket (default /var/run/docker.sock)
   --id string
         run id (default: the output's name)
+  --image string
+        engine Docker image, pinned by digest (name@sha256:… or local sha256:…)
   --mode string
         where to build: auto (in place in the warmctl runtime image, else through
         Docker), host or in-place (a pod without privileges: docs/dmtcp.md) (default

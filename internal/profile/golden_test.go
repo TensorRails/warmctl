@@ -195,6 +195,11 @@ func TestRefusals(t *testing.T) {
 	if _, err := profile.Resolve(defaults, base()); err != nil {
 		t.Fatalf("base profile refused: %v", err)
 	}
+	auto := base()
+	auto.VLLM["all2all-backend"] = "auto"
+	if _, err := profile.Resolve(defaults, auto); err != nil {
+		t.Errorf("all2all-backend auto refused: %v", err)
+	}
 }
 
 func TestWarmupGrids(t *testing.T) {

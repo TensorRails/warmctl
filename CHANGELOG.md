@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Default NVIDIA engine image updated to `vllm/vllm-openai:v0.36.0-x86_64-zstd`
+  (CUDA 13.2, zstd-compressed layers: 7.46 GiB vs 9.60 GiB gzip).
+- `warmctl build --image REF` overrides the engine image (pinned by digest)
+  without writing a profile YAML.
+- `warmctl_vllm` drops CPU backup tensors that vLLM >= 0.36 creates during
+  `sleep(2)` for `weights` allocations holding non-Parameter buffers, keeping
+  the checkpoint dump small and avoiding leaked pinned host memory after restore.
+- Profiles accept `all2all-backend: auto` (vLLM >= 0.36).
+
 ## v2.0.0-beta.23 — 2026-12-31
 
 - **`warmctl build MODEL_DIR` needs no profile.** vLLM takes the context length
