@@ -42,9 +42,9 @@ them on H100 and H200. Any other model vLLM serves with sleep mode, build
 yourself ([tutorial](https://warmctl.io/docs/tutorials/build-your-own/)):
 
 ```bash
-warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b
-warmctl push /snaps/qwen3-8b ghcr.io/you/qwen3-8b
-warmctl up ghcr.io/you/qwen3-8b
+warmctl build /models/my-llama --output /snaps/my-llama      # flags of vllm serve go after --
+warmctl push /snaps/my-llama ghcr.io/you/my-llama
+warmctl up ghcr.io/you/my-llama
 ```
 
 ## Measured
@@ -118,7 +118,7 @@ fingerprint, and a canary prompt must get the original engine's answer
 ## Kubernetes
 
 The warmctl runtime image, `registry.warmctl.io/warmctl/runtime:latest`
-(anonymous pull; pin a release tag such as `:v2.0.0-beta.15` for a cluster
+(anonymous pull; pin a release tag such as `:v2.0.0-beta.22` for a cluster
 that must not change under you), is the catalog's vLLM image with warmctl on
 top (`make pod-image` builds it).
 In a privileged pod it runs the same `warmctl up NAME` and restores in place,
@@ -138,6 +138,9 @@ KServe replica of Qwen3-8B on an L40S serves in 14 s
 ([post](https://warmctl.io/blog/kserve-llm-replicas-in-seconds/)).
 
 ## Profiles
+
+A model directory needs no profile; `build --print-profile` writes one to keep in
+git. A profile holds the settings of a model on a GPU:
 
 ```yaml
 schema: warmctl.profile/v1

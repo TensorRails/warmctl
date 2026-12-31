@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.23 — 2026-12-31
 
 - **`warmctl build MODEL_DIR` needs no profile.** vLLM takes the context length
   and the dtype from the model and gives the KV cache the memory the weights
