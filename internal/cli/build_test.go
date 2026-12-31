@@ -102,4 +102,8 @@ func TestBuildImageFlag(t *testing.T) {
 		!strings.Contains(stderr, "pinned") {
 		t.Errorf("unpinned --image: exit %d, %q", code, stderr)
 	}
+	if code, _, stderr := cli("build", model, "--image", pinned, "--in-place", "--output", filepath.Join(t.TempDir(), "s")); code == 0 ||
+		!strings.Contains(stderr, "in this container") {
+		t.Errorf("--image in place: exit %d, %q", code, stderr)
+	}
 }

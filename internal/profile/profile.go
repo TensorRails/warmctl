@@ -491,8 +491,8 @@ var (
 	// restorableAll2All are the expert-parallel dispatch backends whose
 	// memory a snapshot can bring back: AgRs and passthrough ride the
 	// suspended PyNccl communicators, FlashInfer one-sided rebuilds its
-	// workspace at the same addresses, and vLLM >= 0.36's "auto" picks one
-	// of those two. DeepEP and its relatives keep NVSHMEM or cudaIpc peer
+	// workspace at the same addresses, and vLLM >= 0.36's "auto" is AgRs
+	// or, on one B200 or B300 host, FlashInfer one-sided. DeepEP and its relatives keep NVSHMEM or cudaIpc peer
 	// buffers with no detach API.
 	restorableAll2All = map[string]bool{
 		"auto":                        true,

@@ -82,6 +82,10 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	if err := placeBuild(ctx, &o, where, c); err != nil {
 		return err
 	}
+	if a.image != "" && (o.InPlace || accel.Host() == accel.AMD) {
+		return usagef("--image: this build runs the engine in this container, not in an image; drop it, or start the " +
+			"container from that image")
+	}
 	o.ProfileDirs, o.StateDir, o.DockerSocket = a.dirs, c.state, c.dockerSock
 	o.CRIU, o.CUDACheckpoint, o.NoVerify, o.Threads, o.Version = c.criu, c.helper, c.noVerify, c.threads, version
 	o.CPUTest, o.CUDABackend, o.DMTCP = c.cpuTest, c.cudaBackend, c.dmtcp

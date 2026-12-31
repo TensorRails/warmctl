@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -118,5 +119,30 @@ func TestConcurrentSameDigest(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(s.Blobs()); len(entries) != 1 {
 		t.Fatalf("temporary files left: %d entries", len(entries))
+	}
+}
+
+// A snapshot published on another filesystem is copied; the copy keeps the
+// blob's mode, which CRIU compares when it maps a library back.
+func TestLinkAcrossFilesystems(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	s := Store{Root: root}
+	src := filepath.Join(root, "abc.txt")
+	if err := os.WriteFile(src, []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Add(ctx, src); err != nil {
+		t.Fatal(err)
+	}
+	link = func(from, to string) error { return &os.LinkError{Op: "link", Old: from, New: to, Err: syscall.EXDEV} }
+	defer func() { link = os.Link }()
+	dst := filepath.Join(root, "out", "copy.txt")
+	if err := s.Link(ctx, abc, dst); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dst)
+	if err != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("copy: %v %v", info, err)
 	}
 }

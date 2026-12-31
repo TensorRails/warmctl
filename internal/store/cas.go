@@ -107,8 +107,11 @@ func claim(tmp, blob string) error {
 	return nil
 }
 
-// Link materializes the blob at dst: a hard link, or a verified copy when
-// dst is on another filesystem.
+// link is os.Link; a test makes it fail as another filesystem does.
+var link = os.Link
+
+// Link materializes the blob at dst: a hard link, or a verified copy of
+// the same mode when dst is on another filesystem.
 func (s Store) Link(ctx context.Context, digest, dst string) error {
 	blob, err := s.BlobPath(digest)
 	if err != nil {
@@ -117,7 +120,7 @@ func (s Store) Link(ctx context.Context, digest, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
-	err = os.Link(blob, dst)
+	err = link(blob, dst)
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
@@ -129,7 +132,9 @@ func (s Store) Link(ctx context.Context, digest, dst string) error {
 		os.Remove(dst)
 		return fmt.Errorf("store: blob %s is corrupt (%s)", digest, got)
 	}
-	return nil
+	// The mode a hard link would have: CRIU maps a library back only onto a
+	// file of the mode it was dumped with.
+	return os.Chmod(dst, 0o444)
 }
 
 // List returns every blob digest.
