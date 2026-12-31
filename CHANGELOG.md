@@ -8,6 +8,9 @@
   unknown PID 1 only warn there, and Docker and its NVIDIA runtime are skipped.
   It prints which mode it checked and exits 0 when that mode can work.
   ([#90](https://github.com/TensorRails/warmctl/issues/90))
+- `warmctl up` restores a DMTCP snapshot named by a reference (`NAME`,
+  `oci://…` or `dir:…`) with warmctl's own DMTCP, or the one `--dmtcp-dir`
+  names. It looked for `dmtcp_launch` on PATH and refused the snapshot.
 
 ## v2.0.0-beta.20 — 2026-12-31
 
