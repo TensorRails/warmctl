@@ -10,6 +10,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2"
@@ -42,9 +45,12 @@ type Options struct {
 	CUDABackend string
 	// Cuinterpose is a cuInterpose build directory, for profiles whose ipc
 	// is not native; default: cuinterpose/ next to this executable.
-	Cuinterpose  string
-	Set          []string
-	NoVerify     bool
+	Cuinterpose string
+	Set         []string
+	NoVerify    bool
+	// Among are the GPU indices to choose from without GPUs: those a device
+	// plugin gave a pod that sees them all. Empty: all.
+	Among        string
 	PartBytes    int64
 	Threads      int
 	ReadyTimeout time.Duration
@@ -253,7 +259,59 @@ func (b *bake) selectGPUs(ctx context.Context) ([]host.GPU, error) {
 		return nil, fmt.Errorf("AMD bake needs exactly one visible GPU render node, found %d; "+
 			"expose only the target GPU in the container", len(all))
 	}
-	return host.Select(all, b.o.GPUs)
+	if b.o.GPUs != "" || b.vendor == accel.AMD {
+		return host.Select(all, b.o.GPUs)
+	}
+	if all, err = host.Select(all, b.o.Among); err != nil {
+		return nil, err
+	}
+	ranks := b.launch.Profile.Parallel.Ranks()
+	if len(all) <= ranks {
+		return all, nil // Hardware refuses fewer
+	}
+	procs, err := host.Processes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gpus, err := pickGPUs(all, b.table, b.launch.Profile, procs, filepath.Join(b.o.StateDir, "locks"))
+	if err != nil {
+		return nil, err
+	}
+	index := make([]string, len(gpus))
+	for i, g := range gpus {
+		index[i] = strconv.Itoa(g.Index)
+	}
+	b.p.Printf("using GPU %s of %d, the first free; --gpus chooses others", strings.Join(index, ","), len(all))
+	return gpus, nil
+}
+
+// pickGPUs chooses as many free GPUs of one model as the profile has ranks:
+// of a model the profile lists if the host has one, else of any.
+func pickGPUs(all []host.GPU, table profile.HardwareTable, p profile.Profile, procs map[string]int, locks string) (
+	[]host.GPU, error) {
+	var listed, others []string
+	for _, g := range all {
+		if slices.Contains(listed, g.Name) || slices.Contains(others, g.Name) {
+			continue
+		}
+		if row, ok := table.ByName(g.Name); ok && p.Supports(row) {
+			listed = append(listed, g.Name)
+		} else {
+			others = append(others, g.Name)
+		}
+	}
+	if len(listed) == 0 {
+		listed = others
+	}
+	var errs []error
+	for _, name := range listed {
+		gpus, err := host.Pick(all, p.Parallel.Ranks(), name, procs, locks)
+		if err == nil {
+			return gpus, nil
+		}
+		errs = append(errs, err)
+	}
+	return nil, errors.Join(errs...)
 }
 
 // inPlaceImage names the image an in-place engine runs in: the runtime

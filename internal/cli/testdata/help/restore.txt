@@ -70,8 +70,6 @@ Other flags:
         state directory (default /var/lib/warmctl)
   --sync-weights
         reload the weights with synchronous copies, not pipelined ones
-  --test-cpu
-        end-to-end test on a CPU host: no GPU devices, no io_uring check
   --threads int
         pool copy threads per rank (default 4)
   --verify-weights

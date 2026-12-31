@@ -47,13 +47,13 @@ type common struct {
 	noVerify, cpuTest                                                         bool
 	threads                                                                   int
 	dmtcp                                                                     dmtcp.Tools
+	checkProgress                                                             func() error
 }
 
 func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.state, "state-dir", DefaultState, "state directory")
 	fs.StringVar(&c.dockerSock, "docker", docker.DefaultSocket, "Docker socket")
-	fs.StringVar(&c.progress, "progress", progress.Auto, "progress format: auto (transfers drawn in place on a "+
-		"terminal, plain elsewhere), plain (lines only) or jsonl")
+	c.checkProgress = progressFlag(fs, &c.progress)
 	fs.StringVar(&c.criu, "criu", "", "host CRIU binary to use instead of the image's")
 	fs.StringVar(&c.helper, "cuda-checkpoint", "", "host cuda-checkpoint to use instead of the image's")
 	fs.StringVar(&c.cudaBackend, "cuda-backend", "auto",
@@ -78,9 +78,18 @@ func (c *common) check() error {
 		execution = ""
 	}
 	return errors.Join(
-		oneOf("progress", c.progress, progress.Auto, progress.Plain, progress.JSONL),
+		c.checkProgress(),
 		oneOf("cuda-backend", c.cudaBackend, cuda.BackendAuto, cuda.BackendDriver, cuda.BackendCLI),
 		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
+}
+
+// prepareInPlace fits a build to the container it runs in.
+func prepareInPlace(ctx context.Context, o *snapshot.Options) (err error) {
+	o.Progress.Lines() // the engine writes to this terminal too
+	if o.GPUs == "" {
+		o.Among, err = restore.PodGPUs(ctx)
+	}
+	return err
 }
 
 func runBuild(ctx context.Context, args []string, stdout io.Writer, version string) error {
@@ -92,7 +101,7 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	fs.StringVar(&o.Profile, "profile", "", "profile id or YAML file")
 	fs.Var(&dirs, "profile-dir", "extra directory of profile YAML files (repeatable)")
 	fs.StringVar(&o.ModelDir, "model-dir", "", "model directory on this host")
-	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices, e.g. 0-7")
+	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices, e.g. 0-7 (default: the first free GPUs of a model the profile lists)")
 	fs.StringVar(&o.Output, "output", "", "snapshot directory to create")
 	fs.StringVar(&o.ID, "id", "", "run id (default: the output's name)")
 	fs.Var(&sets, "set", "profile override vllm.<flag>=<value>, env.<NAME>=<value> or ipc=<mode> (repeatable)")
@@ -126,7 +135,9 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	o.Progress = progress.New(stdout, c.progress)
 	defer o.Progress.Close()
 	if o.InPlace {
-		o.Progress.Lines() // the engine writes to this terminal too
+		if err := prepareInPlace(ctx, &o); err != nil {
+			return err
+		}
 	}
 	m, err := snapshot.Run(ctx, o)
 	if err != nil {
@@ -274,6 +285,17 @@ func startPull(ctx context.Context, ref string, o *restore.Options, state string
 	}
 }
 
+// instances is the Docker that ps and down find instances in.
+func instances(ctx context.Context, sock string) (*docker.Client, error) {
+	dk, err := docker.New(ctx, sock)
+	if err != nil {
+		return nil, fmt.Errorf("no answer from Docker: %w\n"+
+			"ps and down see only instances in Docker containers. One started with --in-place, as in a pod, "+
+			"ends with Ctrl-C or SIGTERM to its `warmctl up`", err)
+	}
+	return dk, nil
+}
+
 func runDown(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("down")
 	state := fs.String("state-dir", DefaultState, "state directory")
@@ -293,7 +315,7 @@ func runDown(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			name = inst.Container
 		}
 	}
-	dk, err := docker.New(ctx, *sock)
+	dk, err := instances(ctx, *sock)
 	if err != nil {
 		return err
 	}
@@ -423,7 +445,7 @@ func runPs(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return err
 	}
 	files, _ := filepath.Glob(filepath.Join(*state, "restores", "*", "instance.json"))
-	dk, err := docker.New(ctx, *sock)
+	dk, err := instances(ctx, *sock)
 	if err != nil {
 		return err
 	}
@@ -531,6 +553,19 @@ func recordSnapshot(state, dir string) error {
 	return err
 }
 
+// recordedSnapshots are the directories recordSnapshot wrote, one a line,
+// each once.
+func recordedSnapshots(state string) []string {
+	raw, _ := os.ReadFile(filepath.Join(state, "snapshots.txt"))
+	var out []string
+	for _, dir := range strings.Split(string(raw), "\n") {
+		if dir != "" && !slices.Contains(out, dir) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
 func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("gc")
 	state := fs.String("state-dir", DefaultState, "state directory")
@@ -539,8 +574,7 @@ func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return err
 	}
 	keep := map[string]bool{}
-	raw, _ := os.ReadFile(filepath.Join(*state, "snapshots.txt"))
-	for _, dir := range strings.Fields(string(raw)) {
+	for _, dir := range recordedSnapshots(*state) {
 		m, err := manifest.Read(filepath.Join(dir, "manifest.json"))
 		if err != nil {
 			continue

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl gc` no longer removes the blobs of a snapshot whose path has a
+  space in it, and `warmctl images` lists such a snapshot.
+- `warmctl build` without `--gpus` takes the first free GPUs of a model the
+  profile lists, as many as it has ranks, as `up` does. It took every GPU of the
+  host and failed where the profile needs fewer.
+- `warmctl pull` writes its progress to stderr. stdout is the snapshot's
+  directory alone, so `DIR=$(warmctl pull NAME)` works.
+- `pull`, `push` and `mirror` take `--progress auto|plain|jsonl`.
+- Without Docker `ps` and `down` say which instances they see and how one
+  started with `--in-place` ends.
+- A resumed pull counts what the earlier one left in the size it syncs to disk;
+  it said `syncing 0.0 GiB` for a minute.
+- Help leaves out `--test-cpu`, and `--cuda-execution` of `build`, which does
+  nothing there. Both are still taken.
+
 ## v2.0.0-beta.22 — 2026-12-31
 
 - `warmctl up` and `build` show the engine image being pulled: downloaded,

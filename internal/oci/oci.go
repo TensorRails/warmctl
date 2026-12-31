@@ -344,16 +344,17 @@ func download(ctx context.Context, target oras.Target, s store.Store, files []fi
 	if err != nil {
 		return err
 	}
-	start := time.Now()
+	// What an earlier pull left may not be on disk either.
+	size, start := gib(got.bytes+dl.resumed), time.Now()
 	stop = o.track(func() progress.Status {
-		return progress.Status{Text: fmt.Sprintf("syncing %.1f GiB to disk", gib(got.bytes))}
+		return progress.Status{Text: fmt.Sprintf("syncing %.1f GiB to disk", size)}
 	})
 	err = dl.commit()
 	stop()
 	if err != nil {
 		return err
 	}
-	o.logf("synced %.2f GiB to disk in %.1fs", gib(got.bytes), time.Since(start).Seconds())
+	o.logf("synced %.2f GiB to disk in %.1fs", size, time.Since(start).Seconds())
 	return nil
 }
 

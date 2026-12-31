@@ -19,4 +19,7 @@ Flags:
         split files larger than this into layers of this size (default 64MiB)
   --plain-http
         talk to the registry over plain HTTP
+  --progress string
+        progress format: auto (transfers drawn in place on a terminal, plain elsewhere),
+        plain (lines only) or jsonl (default auto)
 --- stderr

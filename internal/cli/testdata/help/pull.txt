@@ -14,6 +14,9 @@ Flags:
         snapshot directory to create (default: <state>/pulled/<digest>)
   --in-place
         restore in this container, without Docker: the same as --mode in-place
+  --progress string
+        progress format: auto (transfers drawn in place on a terminal, plain elsewhere),
+        plain (lines only) or jsonl (default auto)
 
 Other flags:
   --concurrency int

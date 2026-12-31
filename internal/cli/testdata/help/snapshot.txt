@@ -6,7 +6,7 @@ Usage:
   warmctl build --profile ID|FILE --model-dir DIR --output DIR [flags]
 
 Examples:
-  warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --gpus 0 --output /snaps/qwen3-8b
+  warmctl build --profile qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b
   warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /models/qwen3-8b --output /snaps/qwen3-8b
 
 Flags:
@@ -17,7 +17,8 @@ Flags:
   --output string
         snapshot directory to create
   --gpus string
-        GPU indices, e.g. 0-7
+        GPU indices, e.g. 0-7 (default: the first free GPUs of a model the profile
+        lists)
   --set value
         profile override vllm.<flag>=<value>, env.<NAME>=<value> or ipc=<mode>
         (repeatable)
@@ -41,10 +42,6 @@ Other flags:
         or auto (driver when usable) (default auto)
   --cuda-checkpoint string
         host cuda-checkpoint to use instead of the image's
-  --cuda-execution string
-        CUDA restore: auto (everything concurrent when no collective links the
-        processes), serial, parallel (only the workers concurrent) or parallel-all
-        (default auto)
   --cuinterpose string
         cuInterpose build directory (default: cuinterpose/ next to warmctl)
   --dmtcp-dir string
@@ -67,8 +64,6 @@ Other flags:
         how long the engine may take to load (default 1h30m0s)
   --state-dir string
         state directory (default /var/lib/warmctl)
-  --test-cpu
-        end-to-end test on a CPU host: no GPU devices, no io_uring check
   --threads int
         pool copy threads per rank (default 4)
 --- stderr
