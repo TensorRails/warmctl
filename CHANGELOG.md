@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.22 — 2026-12-31
 
 - `warmctl up` and `build` show the engine image being pulled: downloaded,
   then unpacked. On a slow disk that takes minutes, in which `up` said
