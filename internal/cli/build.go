@@ -89,6 +89,8 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 		if err := prepareInPlace(ctx, &o); err != nil {
 			return err
 		}
+	} else if accel.Host() == accel.AMD {
+		o.Progress.Lines() // it will run in place
 	}
 	m, err := snapshot.Run(ctx, o)
 	if err != nil {
@@ -240,13 +242,9 @@ func printProfile(w io.Writer, p profile.Profile) error {
 // both ends of it.
 func placeBuild(ctx context.Context, o *snapshot.Options, where string, c common) (err error) {
 	if accel.Host() == accel.AMD {
-		// Never through Docker: where it cannot run in place, snapshot.Run
-		// says why.
-		_, runtime, err := run.ReadRuntime(run.RuntimeFile)
-		if err != nil {
-			return err
-		}
-		o.InPlace = runtime || where == restore.ModeInPlace
+		// Never through Docker: snapshot.Run turns to in place, or says why
+		// it cannot.
+		o.InPlace = where == restore.ModeInPlace
 	} else if o.InPlace, _, err = restore.Choose(ctx, where, hostProbe(c.dockerSock)); err != nil {
 		return err
 	}
