@@ -21,12 +21,24 @@ type Lock struct{ f *os.File }
 // LockContainer takes ContainerLock without waiting.
 func LockContainer() (*Lock, error) { return lockDir(ContainerLock) }
 
-func lockDir(path string) (*Lock, error) {
+// CheckContainer is whether LockContainer would find the container free. It
+// writes nothing; the shared lock it asks with is dropped at once.
+func CheckContainer() error { return checkDir(ContainerLock) }
+
+func checkDir(path string) error {
+	l, err := flockDir(path, syscall.LOCK_SH)
+	l.Release()
+	return err
+}
+
+func lockDir(path string) (*Lock, error) { return flockDir(path, syscall.LOCK_EX) }
+
+func flockDir(path string, how int) (*Lock, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB); err != nil {
 		f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, errors.New("another warmctl run is in place in this container (up, or build --in-place): " +

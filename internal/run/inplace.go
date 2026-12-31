@@ -10,6 +10,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/TensorRails/warmctl/v2/internal/runtimefs"
 )
 
@@ -137,6 +139,45 @@ func ClaimDir(dir string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkOwn(dir, entries); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(dir, runtimefs.Mark), []byte("a warmctl run's directory\n"), 0o644)
+}
+
+// CheckClaim is whether ClaimDir would take dir. It only reads: a missing
+// directory is one ClaimDir makes, in the nearest parent there is.
+func CheckClaim(dir string) error {
+	entries, err := os.ReadDir(dir)
+	at := dir
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+		for at != filepath.Dir(at) {
+			at = filepath.Dir(at)
+			if _, statErr := os.Stat(at); statErr == nil {
+				break
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkOwn(dir, entries); err != nil {
+		return err
+	}
+	if err := unix.Access(at, unix.W_OK|unix.X_OK); err != nil {
+		return fmt.Errorf("%s is not writable: %w", at, err)
+	}
+	return nil
+}
+
+// checkOwn refuses a directory that holds entries but no run's mark.
+func checkOwn(dir string, entries []os.DirEntry) error {
 	marked := false
 	for _, e := range entries {
 		marked = marked || e.Name() == runtimefs.Mark
@@ -152,10 +193,5 @@ func ClaimDir(dir string) error {
 		return fmt.Errorf("%s holds files no warmctl run left there (%s; no %s): remove them, mount an emptyDir "+
 			"at %s, or leave it to the container's layer", dir, strings.Join(names, ", "), runtimefs.Mark, dir)
 	}
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(filepath.Join(dir, runtimefs.Mark), []byte("a warmctl run's directory\n"), 0o644)
+	return nil
 }

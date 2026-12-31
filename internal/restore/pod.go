@@ -59,13 +59,22 @@ func checkInit(comm string, self int) error {
 		return fmt.Errorf("warmctl is PID %d, in the snapshot's PID range: the pod needs its own PID namespace", self)
 	}
 	comm = strings.TrimSpace(comm)
-	for _, name := range inits {
-		if comm == name || strings.HasPrefix(comm, name+"-") {
-			return nil
-		}
+	if IsInit(comm) {
+		return nil
 	}
 	return fmt.Errorf("PID 1 is %q, not a container init (%s): an in-place restore runs in a pod's "+
 		"container, without hostPID", comm, strings.Join(inits, ", "))
+}
+
+// IsInit is whether comm, PID 1's, is a container init. Only a CRIU restore
+// in place requires one (checkInit): a DMTCP tree stays the agent's child.
+func IsInit(comm string) bool {
+	for _, name := range inits {
+		if comm == name || strings.HasPrefix(comm, name+"-") {
+			return true
+		}
+	}
+	return false
 }
 
 // checkStatus reads /proc/self/status: the checkpoint capabilities and no

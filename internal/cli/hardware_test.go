@@ -139,6 +139,7 @@ func TestDoctorHardware(t *testing.T) {
 			"ok   hardware         rtx-4090-24gb (1 x NVIDIA GeForce RTX 4090)"},
 	} {
 		useGPUs(t, c.gpu)
+		usePod(t, "docker-init", nil)
 		var stdout, stderr bytes.Buffer
 		args := append([]string{"doctor", "--docker", filepath.Join(t.TempDir(), "none.sock")}, c.args...)
 		Run(context.Background(), args, &stdout, &stderr, "test")

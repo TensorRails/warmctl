@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl doctor` checks the in-place mode where there is no Docker socket,
+  such as in a RunPod pod, or with `--in-place`: bundled DMTCP, CUDA
+  checkpointing, vLLM and the directories a run claims. `io_uring` and an
+  unknown PID 1 only warn there, and Docker and its NVIDIA runtime are skipped.
+  It prints which mode it checked and exits 0 when that mode can work.
+  ([#90](https://github.com/TensorRails/warmctl/issues/90))
+
 ## v2.0.0-beta.20 — 2026-12-31
 
 - The public catalog lists 14 small and mid-size models, most of them for

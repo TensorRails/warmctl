@@ -59,7 +59,7 @@ func Run(ctx context.Context, configPath string, log io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg.CRIU, cfg.CUDACheckpoint = tool(cfg.CRIU), tool(cfg.CUDACheckpoint)
+	cfg.CRIU, cfg.CUDACheckpoint = Tool(cfg.CRIU), Tool(cfg.CUDACheckpoint)
 	a := &agent{cfg: cfg, log: log, pos: -1, done: make(chan struct{}), exited: make(chan struct{})}
 	if a.tree, err = newTree(cfg, a.logf); err != nil {
 		return err
@@ -116,24 +116,6 @@ func ownHostname(name string) error {
 			name, self)
 	}
 	return unix.Sethostname([]byte(name))
-}
-
-// tool resolves a bare tool name through PATH and then the sbin
-// directories images keep CRIU and cuda-checkpoint in (vLLM's image:
-// /usr/local/sbin), which a container's PATH may lack.
-func tool(name string) string {
-	if name == "" || strings.Contains(name, "/") {
-		return name
-	}
-	if p, err := exec.LookPath(name); err == nil {
-		return p
-	}
-	for _, dir := range []string{"/usr/local/sbin", "/usr/sbin", "/sbin"} {
-		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode()&0o111 != 0 {
-			return filepath.Join(dir, name)
-		}
-	}
-	return name
 }
 
 func (a *agent) logf(format string, args ...any) {
