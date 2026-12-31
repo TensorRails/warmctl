@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://warmctl.io"><img src="docs/assets/banner.svg" width="100%" alt="warmctl: warm up once, serve in seconds. GLM-5.3-Flash on 8×H100: vLLM cold start 650 s, warmctl 37 s."></a>
+  <a href="https://warmctl.io/"><img src="docs/assets/banner.svg" width="100%" alt="warmctl: warm up once, serve in seconds. GLM-5.3-Flash on 8×H100: vLLM cold start 650 s, warmctl 37 s."></a>
 </p>
 
 <p align="center">
@@ -10,14 +10,15 @@
   <img alt="GPUs H100, H200, B200, B300, L40S, RTX PRO 6000" src="https://img.shields.io/badge/GPUs-H100%20%C2%B7%20H200%20%C2%B7%20B200%20%C2%B7%20B300%20%C2%B7%20L40S%20%C2%B7%20RTX%20PRO%206000-6dbb9a?style=flat-square&labelColor=0a0a0a">
 </p>
 
-warmctl is GPU checkpoint/restore for vLLM. It snapshots a warmed-up engine
+[warmctl](https://warmctl.io/) is GPU checkpoint/restore for vLLM. It snapshots a warmed-up engine
 and restores it in seconds on any host with the same GPUs and NVIDIA driver
 branch, so a new replica skips weight loading, torch.compile, kernel
 autotuning and CUDA graph capture. GLM-5.3-Flash on 8×H100: vLLM cold start
 650 s, `warmctl up` 37 s, then stock serving speed. That makes scale to zero,
 fast autoscaling and spot GPU replacement practical for large models.
 
-[Docs](https://warmctl.io/docs/) · [Catalog](https://warmctl.io/catalog/) ·
+[Official website](https://warmctl.io/) · [Docs](https://warmctl.io/docs/) ·
+[Catalog](https://warmctl.io/catalog/) ·
 [Blog](https://warmctl.io/blog/) · [Status and limits](#status-and-limits) ·
 [Alternatives](https://warmctl.io/docs/explanation/alternatives/)
 
