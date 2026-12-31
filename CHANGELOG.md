@@ -18,6 +18,8 @@
   image it runs in place without `--in-place`.
 - `build` through Docker refuses a model directory whose files link outside it,
   as in the Hugging Face cache: the container could not open them.
+- When a model's context does not fit the GPU, `build` names the
+  `--max-model-len` that does.
 - `warmctl gc` no longer removes the blobs of a snapshot whose path has a
   space in it, and `warmctl images` lists such a snapshot.
 - `warmctl build` without `--gpus` takes the first free GPUs of a model the

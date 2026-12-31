@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/TensorRails/warmctl/v2/internal/host"
@@ -39,5 +40,17 @@ func TestPickGPUs(t *testing.T) {
 		if fmt.Sprint(got) != c.want || (err != nil) != (c.want == "[]") {
 			t.Errorf("%v ×%d, busy %v: %v, %v; want %s", c.lists, c.tp, c.busy, got, err, c.want)
 		}
+	}
+}
+
+func TestContextHint(t *testing.T) {
+	log := "ValueError: To serve at least one request with the models's max seq len (131072), (16.00 GiB KV cache is " +
+		"needed, which is larger than the available KV cache memory (4.10 GiB). Based on the available memory, the " +
+		"estimated maximum model length is 33584. Try increasing `gpu_memory_utilization`"
+	if got := contextHint(log); !strings.Contains(got, "-- --max-model-len 33584,") {
+		t.Errorf("%q", got)
+	}
+	if got := contextHint("engine ready"); got != "" {
+		t.Errorf("%q", got)
 	}
 }

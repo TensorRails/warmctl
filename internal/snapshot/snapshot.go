@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -397,6 +398,23 @@ func (b *bake) diagnose() {
 	if tail := b.c.Tail(30); tail != "" {
 		b.p.Printf("agent log tail:\n%s", tail)
 	}
+	if hint := contextHint(b.c.EngineLog(1000)); hint != "" {
+		b.p.Printf("%s", hint)
+	}
+}
+
+// maxModelLen is what vLLM estimates when a model's context does not fit the
+// KV cache the GPU has room for.
+var maxModelLen = regexp.MustCompile(`estimated maximum model length is (\d+)`)
+
+// contextHint says how to start an engine that found its context too long.
+func contextHint(log string) string {
+	m := maxModelLen.FindStringSubmatch(log)
+	if m == nil {
+		return ""
+	}
+	return fmt.Sprintf("the model's context does not fit the GPU memory left for the KV cache: "+
+		"build with a shorter one, up to -- --max-model-len %s, or on more GPUs", m[1])
 }
 
 // cleanup removes the donor and the bake directory, keeping the logs under

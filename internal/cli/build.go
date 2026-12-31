@@ -240,8 +240,13 @@ func printProfile(w io.Writer, p profile.Profile) error {
 // both ends of it.
 func placeBuild(ctx context.Context, o *snapshot.Options, where string, c common) (err error) {
 	if accel.Host() == accel.AMD {
-		// snapshot.Run chooses, and says why.
-		o.InPlace = where == restore.ModeInPlace
+		// Never through Docker: where it cannot run in place, snapshot.Run
+		// says why.
+		_, runtime, err := run.ReadRuntime(run.RuntimeFile)
+		if err != nil {
+			return err
+		}
+		o.InPlace = runtime || where == restore.ModeInPlace
 	} else if o.InPlace, _, err = restore.Choose(ctx, where, hostProbe(c.dockerSock)); err != nil {
 		return err
 	}
@@ -253,7 +258,7 @@ func placeBuild(ctx context.Context, o *snapshot.Options, where string, c common
 	} else if !info.IsDir() {
 		return fmt.Errorf("%s is not a directory", o.ModelDir)
 	}
-	if !o.InPlace {
+	if !o.InPlace && accel.Host() != accel.AMD {
 		if err := run.CheckLinks(o.ModelDir); err != nil {
 			return err
 		}

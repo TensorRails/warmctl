@@ -25,9 +25,9 @@ func smallModel(t *testing.T) string {
 // to the same launch, and prints the same again.
 func TestBuildPrintProfile(t *testing.T) {
 	code, printed, stderr := cli("build", smallModel(t), "--print-profile", "--set", "env.A=1", "--",
-		"--max-model-len", "32768", "--tensor-parallel-size", "2")
-	if code != 0 {
-		t.Fatalf("exit %d: %s", code, stderr)
+		"--max-model-len", "32768", "--tensor-parallel-size", "2", "--trust-remote-code")
+	if code != 0 || strings.Contains(printed, "no-trust") {
+		t.Fatalf("exit %d: %s%s", code, stderr, printed)
 	}
 	file := filepath.Join(t.TempDir(), "my.yaml")
 	if err := os.WriteFile(file, []byte(printed), 0o644); err != nil {

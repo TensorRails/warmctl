@@ -58,6 +58,11 @@ func TestFromModel(t *testing.T) {
 	if want := []int{1, 2, 4, 8, 16, 20}; !reflect.DeepEqual(l.CaptureSizes, want) {
 		t.Errorf("capture sizes %v, want %v", l.CaptureSizes, want)
 	}
+	// Every batch with a short prompt, one longer prompt alone.
+	want := []WarmupCase{{512, 1, 32}, {32, 1, 32}, {32, 2, 32}, {32, 4, 32}, {32, 8, 32}, {32, 16, 32}, {32, 20, 32}}
+	if got := l.WarmupCases(); !reflect.DeepEqual(got, want) {
+		t.Errorf("warmup %v, want %v", got, want)
+	}
 	if _, err := FromModel(t.TempDir()); err == nil || !strings.Contains(err.Error(), "config.json") {
 		t.Errorf("a directory without a model: %v", err)
 	}
@@ -109,7 +114,9 @@ func TestSetFlags(t *testing.T) {
 	}
 	for args, want := range map[string]string{
 		"--port 1": "up --listen", "--api-key x": "secret", "--no-enable-sleep-mode": "a snapshot needs it",
-		"-tp 4": "long form", "x": "want a vllm serve flag", "--tensor-parallel-size x": "number of GPUs",
+		"--help": "warmctl build --help", "--distributed-executor-backend ray": "mp",
+		"--enable-expert-parallel=false": "takes no value",
+		"-tp 4":                          "long form", "x": "want a vllm serve flag", "--tensor-parallel-size x": "number of GPUs",
 		"--compilation-config.mode 3": "as JSON", "--speculative-config {": "not JSON",
 	} {
 		if err := p.SetFlags(strings.Fields(args)); err == nil || !strings.Contains(err.Error(), want) {

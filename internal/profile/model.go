@@ -43,7 +43,10 @@ func FromModel(dir string) (Profile, error) {
 			"max-num-batched-tokens": 8192,
 			"enable-chunked-prefill": true,
 		},
-		Graphs:    Graphs{DecodeBatches: []int{1, 2, 4, 8, 16, 24, 32, 48, 64}},
+		Graphs: Graphs{DecodeBatches: []int{1, 2, 4, 8, 16, 24, 32, 48, 64}},
+		// Short prompts at each batch replay its graph; the default grid would
+		// put 512 tokens at each too. Longer ones may not fit the context.
+		Warmup:    Warmup{DecodePromptTokens: 32, PrefillTokens: []Range{{512, 512, 1}}},
 		Resources: Resources{Memory: fmt.Sprintf("%dGiB", 64+(size*3/2)>>30)},
 	}, nil
 }
@@ -103,17 +106,19 @@ func idOf(name string) string {
 // ownedFlags are the vllm serve flags a snapshot depends on or that would put
 // a secret into it.
 var ownedFlags = map[string]string{
-	"model":                    "the model is the directory given to build",
-	"host":                     "the address is chosen at restore: up --listen",
-	"port":                     "the address is chosen at restore: up --listen",
-	"uds":                      "the address is chosen at restore: up --listen",
-	"api-key":                  "a snapshot must not hold a secret",
-	"hf-token":                 "a snapshot must not hold a secret",
-	"ssl-keyfile":              "HTTPS is set at restore: up --tls-cert and --tls-key",
-	"ssl-certfile":             "HTTPS is set at restore: up --tls-cert and --tls-key",
-	"enable-sleep-mode":        "a snapshot needs it as warmctl sets it",
-	"enable-nccl-comm-suspend": "a snapshot needs it as warmctl sets it",
-	"worker-extension-cls":     "a snapshot needs it as warmctl sets it",
+	"model":                        "the model is the directory given to build",
+	"host":                         "the address is chosen at restore: up --listen",
+	"port":                         "the address is chosen at restore: up --listen",
+	"uds":                          "the address is chosen at restore: up --listen",
+	"api-key":                      "a snapshot must not hold a secret",
+	"hf-token":                     "a snapshot must not hold a secret",
+	"help":                         "it is a flag of `vllm serve` itself; `warmctl build --help` shows build's",
+	"distributed-executor-backend": "a snapshot takes the processes of one host, which mp starts",
+	"ssl-keyfile":                  "HTTPS is set at restore: up --tls-cert and --tls-key",
+	"ssl-certfile":                 "HTTPS is set at restore: up --tls-cert and --tls-key",
+	"enable-sleep-mode":            "a snapshot needs it as warmctl sets it",
+	"enable-nccl-comm-suspend":     "a snapshot needs it as warmctl sets it",
+	"worker-extension-cls":         "a snapshot needs it as warmctl sets it",
 }
 
 // SetFlags applies vllm serve flags as typed on its command line: `--x v`,
@@ -172,8 +177,12 @@ func (p *Profile) setFlag(name string, values []string) error {
 		return err
 	}
 	if len(values) == 0 {
-		// --no-x and --x replace each other, and a default of either.
-		p.VLLM["no-"+positive], p.VLLM[positive] = nil, nil
+		// --x and --no-x replace each other. The defaults hold only --x, so
+		// --no-x has one to remove.
+		delete(p.VLLM, "no-"+positive)
+		if name != positive {
+			p.VLLM[positive] = nil
+		}
 		p.VLLM[name] = true
 		return nil
 	}
@@ -209,6 +218,9 @@ func (p *Profile) setKey(name string, values []string) (done bool, err error) {
 		}
 		return true, nil
 	case "enable-expert-parallel", "no-enable-expert-parallel":
+		if len(values) > 0 {
+			return false, fmt.Errorf("vLLM flag --%s takes no value; its opposite is --no-enable-expert-parallel", name)
+		}
 		p.Parallel.EP = name == "enable-expert-parallel"
 		return true, nil
 	case "served-model-name":
