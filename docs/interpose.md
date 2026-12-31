@@ -104,6 +104,16 @@ cuInterpose v0.3.0 stopped NCCL from registering converted `cudaMalloc`
 memory (ai-dynamo/snapshot#673), which fixed a similar deadlock in the same
 model. Whether that is this hang has not been tested, so the setting stays.
 
+## Restoring on other GPUs of an NVSwitch host
+
+Not confirmed: a snapshot of some of a host's GPUs restored on others of the
+same host, such as 4 of 8 B200, GPUs 0-3 to 4-7. NVIDIA's own agent fails there
+at `RestoreUnicast` with `CUDA_ERROR_INVALID_DEVICE` (ai-dynamo/snapshot#1593,
+open); it restores on the same GPUs, and a snapshot of all 8 on another host.
+warmctl has restored on other GPUs with RTX PRO 6000, which are on PCIe, and
+that says nothing about NVSwitch. Until it is tested on B200, restore such a
+snapshot on the GPUs it was built on (`--gpus`), or build it on all 8.
+
 ## Cost
 
 The interposer only sees allocation and mapping calls, never kernel
