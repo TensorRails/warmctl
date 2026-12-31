@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- Default NVIDIA engine image updated to `vllm/vllm-openai:v0.36.0-x86_64-zstd`
-  (CUDA 13.2, zstd-compressed layers: 7.46 GiB vs 9.60 GiB gzip). Snapshots
+- Default NVIDIA engine image updated to vLLM v0.36.0, from
+  registry.warmctl.io: `vllm/vllm-openai:v0.36.0-x86_64-zstd` (zstd layers, about
+  7.6 GiB vs 9.60 GiB gzip) with NVIDIA's libcuda 620.70.10 (CUDA 13.5) instead
+  of its 595.58. With 595.58 a snapshot of 4 of a host's 8 B200 did not restore
+  on the other 4 (ai-dynamo/snapshot#1593). Snapshots
   built before keep the image they were built in, and `up` still uses it. The
   runtime image has the new base, so it refuses a snapshot built in the old
   one: restore that in the runtime image of its release, or bake it again.
@@ -13,6 +16,10 @@
 - `warmctl_vllm` drops CPU backup tensors that vLLM >= 0.36 creates during
   `sleep(2)` for `weights` allocations holding non-Parameter buffers, keeping
   the checkpoint dump small and avoiding leaked pinned host memory after restore.
+- A snapshot records the CUDA version of its engine's libcuda. `up` refuses to
+  move one older than CUDA 13.4 from a part of an NVSwitch host to other GPUs,
+  and names the GPUs it does restore on, instead of failing late or at the first
+  request.
 - Profiles accept `all2all-backend: auto` (vLLM >= 0.36).
 - A multi-GPU CRIU snapshot built with `--output` on another file system than
   `--state-dir` restores. Its cuInterpose libraries lost their read-only mode in

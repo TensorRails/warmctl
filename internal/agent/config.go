@@ -237,6 +237,9 @@ type (
 		Seconds float64            `json:"seconds"`
 		Phases  map[string]float64 `json:"phases,omitempty"`
 		Backend string             `json:"backend,omitempty"`
+		// CUDA is the engine's libcuda version, when the driver API moved
+		// the state (manifest.Hardware.CUDA).
+		CUDA string `json:"cuda,omitempty"`
 	}
 	// FreezeResult is the stopped tree and how many of its open files and
 	// mappings sit under each watched path.

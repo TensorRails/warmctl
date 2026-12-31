@@ -109,7 +109,12 @@ func NewDriver() (*Driver, error) {
 
 // Name is the backend as the logs show it.
 func (*Driver) Name() string {
-	return fmt.Sprintf("%s (CUDA %d.%d)", BackendDriver, driver.version/1000, driver.version%1000/10)
+	return fmt.Sprintf("%s (CUDA %s)", BackendDriver, (*Driver)(nil).Version())
+}
+
+// Version is the CUDA version of the loaded libcuda, "13.5".
+func (*Driver) Version() string {
+	return fmt.Sprintf("%d.%d", driver.version/1000, driver.version%1000/10)
 }
 
 // call runs a blocking driver call under CallTimeout and ctx. A call that

@@ -77,8 +77,11 @@ engine with mega-MoE multicast buffers restores on 615.71.10 in 83 s.
 
 The user-mode driver is the `libcuda` the engine loads: the host's, or a
 forward-compatible one the image ships (`/usr/local/cuda*/compat`), which the
-NVIDIA container runtime prefers when it is newer than the host's. vLLM
-v0.36.0, the default image, carries libcuda 595.58 (CUDA 13.2); vLLM's
+NVIDIA container runtime prefers when it is newer than the host's. The
+default image is vLLM v0.36.0 with libcuda 620.70.10 (CUDA 13.5) put in
+(`deploy/images/vllm-0.36-cu13compat620`); vLLM's own carries 595.58 (CUDA
+13.2), which cannot move a part of an NVSwitch host to other GPUs, and `up`
+refuses that for a snapshot that records a CUDA older than 13.4. vLLM's
 CUDA 13.4 images carry 615; its CUDA 13.0 images carry 580 and on a
 580 host do not restore multicast; `deploy/images/vllm-cu13compat615` puts
 615 into one of the latter. cuda-checkpoint runs inside the container, so it

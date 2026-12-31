@@ -266,7 +266,7 @@ now maintained and released with the fork, repairs what DMTCP loses:
 `deploy/kubernetes/Dockerfile` downloads the pinned DMTCP release with fdkeep into
 `/opt/warmctl/dmtcp`, checks its SHA-256, and executes it to reject incompatible base images.
 
-- **Base.** The default base is vLLM v0.36.0 (CUDA 13.2). The one before it (vLLM's cu134 nightly, CUDA 13.4)
+- **Base.** The default base is vLLM v0.36.0 with libcuda 620 (CUDA 13.5, `deploy/images/vllm-0.36-cu13compat620`). The one before it (vLLM's cu134 nightly, CUDA 13.4)
   ran on RunPod's 595.91 driver (CUDA 13.2) through CUDA's minor-version compatibility: verified on
   4×RTX PRO 6000 in EU-RO-1. The experimental image
   below was built on `vllm/vllm-openai:v0.32.0` before that was checked.

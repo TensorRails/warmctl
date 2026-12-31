@@ -14,7 +14,7 @@
 # BASE must be the snapshot's image, manifest.json's launch.image; the
 # restore refuses a snapshot taken in another one. BASE_REF is what the
 # marker records as the base when BASE is a local name (the CPU test).
-ARG BASE=vllm/vllm-openai:v0.36.0-x86_64-zstd@sha256:ae259fb265ab5d07f3f62e55ae36a589f0d2adc5e522b450ca62feadc5681717
+ARG BASE=registry.warmctl.io/warmctl/vllm-openai:v0.36.0-cu13compat620@sha256:1f5fbcbf7edc67242c4be9f5824adcfc4eebaa5bdb1bfc9c8a3c9f41a68437d5
 ARG GO_IMAGE=golang:1.26-bookworm@sha256:23ce71337b726608afb1bc00986e630a05034a87a87ea1fc2cd1ae5cf33387eb
 
 FROM ${GO_IMAGE} AS build
