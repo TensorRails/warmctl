@@ -91,6 +91,10 @@ type Hardware struct {
 	VLLM           string           `json:"vllm"`
 	CRIU           string           `json:"criu"`
 	CUDACheckpoint string           `json:"cuda_checkpoint"`
+	// CUDA is the version of the libcuda the engine ran, "13.5": the host's
+	// or the image's forward-compatible one. Empty in snapshots older than
+	// the field and in those moved with the cuda-checkpoint program.
+	CUDA string `json:"cuda,omitempty"`
 	// DriverPortable: built with the driver's version check off, so the
 	// snapshot restores under any release of the same driver branch.
 	// DriverFiles are the host driver libraries the dump maps, kept under

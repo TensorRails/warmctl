@@ -27,12 +27,14 @@ import (
 // buildArgs are build's own flags that choose the profile.
 type buildArgs struct {
 	profile    string
+	image      string
 	dirs, sets list
 	print      bool
 }
 
 func registerBuild(fs *flag.FlagSet, a *buildArgs, o *snapshot.Options) (mode func() (string, error)) {
 	fs.StringVar(&a.profile, "profile", "", "profile id or YAML file: the same as the argument")
+	fs.StringVar(&a.image, "image", "", "engine Docker image, pinned by digest (name@sha256:… or local sha256:…)")
 	fs.Var(&a.dirs, "profile-dir", "extra directory of profile YAML files (repeatable)")
 	fs.StringVar(&o.ModelDir, "model-dir", "", "model directory on this host, for a profile")
 	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices, e.g. 0-7 (default: the first free GPUs of a model the profile lists)")
@@ -79,6 +81,10 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	}
 	if err := placeBuild(ctx, &o, where, c); err != nil {
 		return err
+	}
+	if a.image != "" && (o.InPlace || accel.Host() == accel.AMD) {
+		return usagef("--image: this build runs the engine in this container, not in an image; drop it, or start the " +
+			"container from that image")
 	}
 	o.ProfileDirs, o.StateDir, o.DockerSocket = a.dirs, c.state, c.dockerSock
 	o.CRIU, o.CUDACheckpoint, o.NoVerify, o.Threads, o.Version = c.criu, c.helper, c.noVerify, c.threads, version
@@ -137,6 +143,9 @@ func (a *buildArgs) load(ctx context.Context, what string, modelDir *string, vll
 	}
 	if err != nil {
 		return p, err
+	}
+	if a.image != "" {
+		p.Image = a.image
 	}
 	for _, s := range a.sets {
 		if err := p.Set(s); err != nil {

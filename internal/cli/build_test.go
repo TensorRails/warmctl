@@ -90,3 +90,20 @@ func TestBuildChecksFirst(t *testing.T) {
 		t.Errorf("exit %d, %q", code, stderr)
 	}
 }
+
+func TestBuildImageFlag(t *testing.T) {
+	model := smallModel(t)
+	pinned := "vllm/vllm-openai:v0.36.0@sha256:" + strings.Repeat("a", 64)
+	code, printed, stderr := cli("build", model, "--image", pinned, "--print-profile")
+	if code != 0 || !strings.Contains(printed, "image: "+pinned) {
+		t.Fatalf("pinned --image: exit %d, stdout=%q stderr=%q", code, printed, stderr)
+	}
+	if code, _, stderr := cli("build", model, "--image", "vllm/vllm-openai:v0.36.0", "--print-profile"); code == 0 ||
+		!strings.Contains(stderr, "pinned") {
+		t.Errorf("unpinned --image: exit %d, %q", code, stderr)
+	}
+	if code, _, stderr := cli("build", model, "--image", pinned, "--in-place", "--output", filepath.Join(t.TempDir(), "s")); code == 0 ||
+		!strings.Contains(stderr, "in this container") {
+		t.Errorf("--image in place: exit %d, %q", code, stderr)
+	}
+}

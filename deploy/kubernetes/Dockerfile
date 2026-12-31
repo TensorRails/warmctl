@@ -14,7 +14,7 @@
 # BASE must be the snapshot's image, manifest.json's launch.image; the
 # restore refuses a snapshot taken in another one. BASE_REF is what the
 # marker records as the base when BASE is a local name (the CPU test).
-ARG BASE=vllm/vllm-openai:cu134-nightly@sha256:ad9dc6397abc878d8e764daa39e16bdc7f1ecf9fb3d0283c076530b299c31ad0
+ARG BASE=registry.warmctl.io/warmctl/vllm-openai:v0.36.0-cu13compat620@sha256:1f5fbcbf7edc67242c4be9f5824adcfc4eebaa5bdb1bfc9c8a3c9f41a68437d5
 ARG GO_IMAGE=golang:1.26-bookworm@sha256:23ce71337b726608afb1bc00986e630a05034a87a87ea1fc2cd1ae5cf33387eb
 
 FROM ${GO_IMAGE} AS build
@@ -65,10 +65,13 @@ COPY python/warmctl_vllm-2.0.0a0.dist-info /opt/warmctl/adapter/warmctl_vllm-2.0
 # Mount points of a read-only root: the restore bind-mounts the snapshot's
 # cuInterpose build at /opt/warmctl/ipc, the pod mounts its volumes on the
 # others. /tmp starts empty: the base leaves its build files there, and an
-# in-place run claims /tmp only empty or as an earlier run left it. Last,
-# the marker: this is the runtime image, built FROM BASE_REF.
+# in-place run claims /tmp only empty or as an earlier run left it. libuuid
+# keeps its clock file open once the engine calls uuid1(); the file is made in
+# the donor's container and a receiver has none, so DMTCP cannot open it again.
+# Without the directory libuuid keeps the clock in memory. Last, the marker:
+# this is the runtime image, built FROM BASE_REF.
 RUN mkdir -p /opt/warmctl/ipc /workspace /run/warmctl /var/lib/warmctl \
-    && rm -rf /tmp/* /tmp/.[!.]* \
+    && rm -rf /tmp/* /tmp/.[!.]* /var/lib/libuuid \
     && printf 'warmctl=%s\nbase=%s\n' "${VERSION}" "${BASE_REF}" > /opt/warmctl/RUNTIME
 ENTRYPOINT ["/usr/local/bin/tini", "--", "/usr/local/bin/warmctl"]
 CMD ["up"]
