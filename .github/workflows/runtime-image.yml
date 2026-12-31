@@ -183,7 +183,10 @@ jobs:
           mkdir -m 700 "$DOCKER_CONFIG"
           (umask 077; jq -ec 'select((.auths | keys) == ["registry.warmctl.io"])' <<< "$WARMCTL_REGISTRY_AUTH" > "$DOCKER_CONFIG/config.json")
           regctl registry set localhost:5000 --tls disabled
-          regctl registry set registry.warmctl.io --blob-chunk 67108864 --blob-max 67108864
+          # The registry's Worker hashes every chunk in JavaScript. With regctl's
+          # parallel 64 MiB chunks it ran out of CPU time and answered 503 for
+          # all of them; small chunks one at a time stay within the limit.
+          regctl registry set registry.warmctl.io --req-concurrent 1 --blob-chunk 16777216 --blob-max 16777216
           digest=$(regctl image digest "$LOCAL:$TAG")
           # The registry answers 503 at times; a retry skips the layers it has.
           for try in 1 2 3 4 5; do
