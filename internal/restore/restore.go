@@ -11,6 +11,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -417,6 +419,37 @@ func checkHost(ctx context.Context, h manifest.Hardware, spec, locks string, fre
 	return gpus, nil
 }
 
+// hgxGPUs is how many GPUs an NVSwitch baseboard has. A snapshot of all of
+// them restores on another host whatever its libcuda (ai-dynamo/snapshot#1593).
+const hgxGPUs = 8
+
+// movable refuses other GPUs than the donor's to a snapshot of a part of an
+// NVSwitch host whose engine ran a libcuda older than CUDA 13.4: its ranks
+// cannot import each other's memory there (CUDA_ERROR_INVALID_DEVICE), and
+// without shared memory the first request faults. Seen with 13.2; 13.4 and
+// 13.5 restore. A snapshot that does not record its CUDA is let through.
+func movable(h manifest.Hardware, gpus []host.GPU) error {
+	if h.Row.TopologyClass != "nvswitch" || len(gpus) < 2 || len(gpus) >= hgxGPUs {
+		return nil
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(h.CUDA, "%d.%d", &major, &minor); err != nil || major > 13 || major == 13 && minor >= 4 {
+		return nil
+	}
+	for i, g := range gpus {
+		if g.UUID != h.GPUs[i].UUID {
+			donors := make([]string, len(h.GPUs))
+			for j, d := range h.GPUs {
+				donors[j] = strconv.Itoa(d.Index)
+			}
+			return fmt.Errorf("the snapshot was built with CUDA %s, which cannot move %d GPUs of an NVSwitch host to "+
+				"others: restore it on its own (--gpus %s on the host it was built on), or build it again in an image "+
+				"with the libcuda of CUDA 13.4 or newer", h.CUDA, len(h.GPUs), strings.Join(donors, ","))
+		}
+	}
+	return nil
+}
+
 // Compatible checks this host against the snapshot's: the same GPU model,
 // memory and driver, as many GPUs, the same topology class, and every CPU
 // feature the donor had.
@@ -447,7 +480,7 @@ func Compatible(h manifest.Hardware, gpus []host.GPU, topology string, flags []s
 	if missing := host.MissingFlags(h.CPUFlags, flags); len(missing) > 0 {
 		return fmt.Errorf("this CPU lacks %v that the donor's had", missing)
 	}
-	return nil
+	return movable(h, gpus)
 }
 
 func (r *restore) diagnose() {

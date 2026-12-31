@@ -366,6 +366,7 @@ func (b *bake) hardware() manifest.Hardware {
 	h := manifest.Hardware{
 		Row: b.row, Topology: b.topology, TopologySHA256: b.topoSHA, Driver: b.gpus[0].Driver,
 		Kernel: host.Kernel(), CPUFlags: host.CPUFlags(), VLLM: b.workers[0].VLLM, CRIU: b.dumped.Version,
+		CUDA: b.cudaRes.CUDA,
 	}
 	if b.driverPaths != nil && b.launch.Env[DriverCheckEnv] == "1" {
 		h.DriverPortable, h.DriverFiles = true, b.driverPaths

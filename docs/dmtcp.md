@@ -85,11 +85,14 @@ Qwen3.8-Flash-Next's CPU-side embedding table, already left its zeros out.
 
 [`v5.0.0-warmctl.3`](https://github.com/TensorRails/dmtcp/releases/tag/v5.0.0-warmctl.3)
 fixes `fork()` in a process whose `pthread_atfork` handlers wait for other
-threads (OpenBLAS under PyTorch with ROCm hung there). The image format is
-that of `v5.0.0-warmctl.2`.
+threads (OpenBLAS under PyTorch with ROCm hung there).
+[`v5.0.0-warmctl.4`](https://github.com/TensorRails/dmtcp/releases/tag/v5.0.0-warmctl.4)
+restores epolls made with a raw system call: the Go runtime's in vLLM v0.36.0
+(its mooncake package) and cuInterpose 0.4's. The image format is that of
+`v5.0.0-warmctl.2`.
 
 The fork is released independently as
-[`v5.0.0-warmctl.3`](https://github.com/TensorRails/dmtcp/releases/tag/v5.0.0-warmctl.3),
+[`v5.0.0-warmctl.4`](https://github.com/TensorRails/dmtcp/releases/tag/v5.0.0-warmctl.4),
 with source, Debian 12-compatible Linux amd64 and arm64 packages, checksums
 and provenance. Both packages include fdkeep. Linux warmctl archives bundle
 them at `dmtcp/linux-ARCH/VERSION/` beside the CLI; the runtime Dockerfile
@@ -103,7 +106,7 @@ versioned DMTCP directories and their mtimes, and keeps older versions for
 existing snapshots. Use an old snapshot's original runtime image or explicit
 `--dmtcp-dir` / `--dmtcp-plugin` paths. Publishing a CLI release does not
 replace an existing runtime image. See the fork's
-[release procedure](https://github.com/TensorRails/dmtcp/blob/v5.0.0-warmctl.3/RELEASING.md).
+[release procedure](https://github.com/TensorRails/dmtcp/blob/v5.0.0-warmctl.4/RELEASING.md).
 
 The packages require glibc >= 2.36, compatible libstdc++ and libatomic
 (`libstdc++6` and `libatomic1` on Debian/Ubuntu). ARM64 passes
@@ -256,12 +259,13 @@ with the restart changes above and these earlier patches:
 | Accept an already unlinked shm file after restart | Processes that share an area of a deleted `/dev/shm` file (CPython's named semaphores, unlinked at once) recreate one file at restart and each unlinks it again; every one but the first found it gone, and every vLLM restart printed a warning. |
 | Change a socket's connection only with the fd table locked | `setsockopt`, `connect`, `bind` and `listen` changed the connection they had looked up while another thread could delete it: `add()` drops the entry of an fd closed past the close wrapper once the number comes back. A worker restarted under cuInterpose, whose Rust threads make and close some sockets with raw syscalls, segfaulted in `SocketConnection::addSetsockopt` once in about a dozen restores. |
 
-The plugin [fdkeep](https://github.com/TensorRails/dmtcp/tree/v5.0.0-warmctl.3/plugin/fdkeep),
+The plugin [fdkeep](https://github.com/TensorRails/dmtcp/tree/v5.0.0-warmctl.4/plugin/fdkeep),
 now maintained and released with the fork, repairs what DMTCP loses:
 
 - the CUDA driver's eventfds and pipes, recreated as real pipes;
 - thread names, which `cuda-checkpoint` uses to find the restore thread;
 - `listen` on sockets DMTCP brought back unbound;
+- epolls DMTCP never saw, made with raw syscalls, with their watches and duplicates;
 - epoll watches lost when a forked child was elected the leader of a shared epoll fd;
 - Unix sockets listening on a path that DMTCP never saw, such as cuInterpose's control sockets, made with raw
   syscalls: bound and listening again at their descriptor.
@@ -271,8 +275,9 @@ now maintained and released with the fork, repairs what DMTCP loses:
 `deploy/kubernetes/Dockerfile` downloads the pinned DMTCP release with fdkeep into
 `/opt/warmctl/dmtcp`, checks its SHA-256, and executes it to reject incompatible base images.
 
-- **Base.** The default base (vLLM's cu134 nightly, CUDA 13.4) runs on RunPod's 595.91 driver (CUDA 13.2)
-  through CUDA's minor-version compatibility: verified on 4×RTX PRO 6000 in EU-RO-1. The experimental image
+- **Base.** The default base is vLLM v0.36.0 with libcuda 620 (CUDA 13.5, `deploy/images/vllm-0.36-cu13compat620`). The one before it (vLLM's cu134 nightly, CUDA 13.4)
+  ran on RunPod's 595.91 driver (CUDA 13.2) through CUDA's minor-version compatibility: verified on
+  4×RTX PRO 6000 in EU-RO-1. The experimental image
   below was built on `vllm/vllm-openai:v0.32.0` before that was checked.
 - **Published.** An experimental build, warmctl at `e5aebe7` (before `--compress`), is
   `registry.warmctl.io/warmctl/runtime:exp-dmtcp-e5aebe7` (`sha256:fc71c9bb…`).

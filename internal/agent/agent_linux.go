@@ -302,7 +302,7 @@ func (a *agent) cudaCheckpoint(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var name string
+	var name, version string
 	if len(owners) > 0 {
 		b, err := a.cudaBackend()
 		if err != nil {
@@ -312,12 +312,15 @@ func (a *agent) cudaCheckpoint(ctx context.Context) (any, error) {
 			return nil, err
 		}
 		name = b.Name()
+		if d, ok := b.(*cuda.Driver); ok {
+			version = d.Version()
+		}
 	}
 	// The snapshot records owners by the PIDs the workers report.
 	if owners, err = a.tree.snapshotPIDs(ctx, owners); err != nil {
 		return nil, err
 	}
-	return CUDAResult{Owners: owners, Seconds: time.Since(start).Seconds(), Backend: name}, nil
+	return CUDAResult{Owners: owners, Seconds: time.Since(start).Seconds(), Backend: name, CUDA: version}, nil
 }
 
 // cudaRestore puts the owners' device memory back on this container's

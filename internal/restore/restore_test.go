@@ -80,6 +80,49 @@ func TestCompatibleDriverBranch(t *testing.T) {
 	}
 }
 
+// Ranks on a part of an NVSwitch host cannot import each other's memory on
+// other GPUs under a libcuda older than CUDA 13.4.
+func TestCompatibleOtherGPUs(t *testing.T) {
+	flags := []string{"avx2", "avx512f", "sse4_2"}
+	h := donor()
+	h.Row.TopologyClass = "nvswitch"
+	own := receiver()
+	for i := range own {
+		own[i].UUID = h.GPUs[i].UUID
+	}
+	for version, ok := range map[string]bool{"13.0": false, "13.2": false, "13.4": true, "13.5": true, "14.0": true, "": true} {
+		h.CUDA = version
+		if err := Compatible(h, receiver(), "nvlink", flags); (err == nil) != ok {
+			t.Errorf("CUDA %q on other GPUs: %v, want ok=%v", version, err, ok)
+		}
+		if err := Compatible(h, own, "nvlink", flags); err != nil {
+			t.Errorf("CUDA %q on its own GPUs: %v", version, err)
+		}
+	}
+	h.CUDA = "13.2"
+	if err := Compatible(h, append(own[:1:1], receiver()[1]), "nvlink", flags); err == nil || !strings.Contains(err.Error(), "--gpus") {
+		t.Errorf("one other GPU: %v", err)
+	}
+	h.Row.TopologyClass = "pcie"
+	if err := Compatible(h, receiver(), "nvlink", flags); err != nil {
+		t.Errorf("not an NVSwitch host: %v", err)
+	}
+	h.Row.TopologyClass = "nvswitch"
+	var whole []host.GPU
+	h.GPUs = nil
+	for i := range hgxGPUs {
+		g := donor().GPUs[0]
+		g.UUID = fmt.Sprint("GPU-d", i)
+		h.GPUs = append(h.GPUs, g)
+		r := receiver()[0]
+		r.UUID = fmt.Sprint("GPU-r", i)
+		whole = append(whole, r)
+	}
+	if err := Compatible(h, whole, "nvlink", flags); err != nil {
+		t.Errorf("a whole NVSwitch host: %v", err)
+	}
+}
+
 // P149: ranks follow PCI order, never the order GPUs were listed in, and
 // the device map pairs donor rank i with receiver rank i.
 func TestDeviceMapFollowsRanks(t *testing.T) {

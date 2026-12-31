@@ -116,11 +116,17 @@ class Extension:
                 'seconds': time.monotonic() - started}
 
     def warmctl_sleep_prepare(self):
-        """After sleep(2) and vLLM's checkpoint_prepare: report whether this
-        rank's CUDA restore depends on any other process."""
+        """After sleep(2) and vLLM's checkpoint_prepare: release any CPU
+        backup vLLM kept for weights allocations (warmctl reloads the whole
+        weights pool from the snapshot) and report whether this rank's CUDA
+        restore depends on any other process."""
+        dropped_bytes = self._warmctl_drop_weights_backups()
         active = self._warmctl_collectives()
-        return {'rank': self._warmctl_rank(), 'collectives': active, 'detached': not active,
-                'nccl_mode': 'suspend'}
+        out = {'rank': self._warmctl_rank(), 'collectives': active, 'detached': not active,
+               'nccl_mode': 'suspend'}
+        if dropped_bytes:
+            out['dropped_backup_bytes'] = dropped_bytes
+        return out
 
     def warmctl_restore_prepare(self):
         return {'rank': self._warmctl_rank()}
@@ -235,10 +241,42 @@ class Extension:
         tp = parallel_state.get_tensor_model_parallel_rank()
         return replica(self.vllm_config.parallel_config) * self.vllm_config.parallel_config.tensor_parallel_size + tp
 
-    def _warmctl_table(self):
+    def _warmctl_allocator(self):
         from vllm.device_allocator.cumem import CuMemAllocator
 
-        return CuMemAllocator.get_instance().pointer_to_data
+        return CuMemAllocator.get_instance()
+
+    def _warmctl_table(self):
+        return self._warmctl_allocator().pointer_to_data
+
+    def _warmctl_drop_weights_backups(self):
+        """Drop CPU backup tensors vLLM >= 0.36 creates during sleep(2) for
+        'weights' allocations holding non-Parameter buffers. vLLM backs them
+        up with cudaHostAlloc and keeps them alive across wake_up, whereas
+        warmctl exports and reloads every 'weights' allocation itself."""
+        try:
+            allocator = self._warmctl_allocator()
+        except Exception:
+            return 0
+        if allocator is None:
+            return 0
+        release = getattr(allocator, '_release_cpu_backup', None)
+        dropped = 0
+        for data in allocator.pointer_to_data.values():
+            if str(data.tag) != pool.TAG:
+                continue
+            backup = getattr(data, 'cpu_backup_tensor', None)
+            if backup is None:
+                continue
+            dropped += int(data.handle[1])
+            if release is not None:
+                release(backup)
+            data.cpu_backup_tensor = None
+        if dropped:
+            import gc
+
+            gc.collect()
+        return dropped
 
     def _warmctl_device(self):
         import torch
