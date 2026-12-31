@@ -62,7 +62,11 @@ jobs:
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
           df -h /
+      # The container driver keeps the base's layers as they are; docker push
+      # would compress them again with gzip.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
       - name: Fetch and verify the released cuInterpose bundle
         run: |
           mkdir -p "$RUNNER_TEMP/release" bin
@@ -81,7 +85,9 @@ jobs:
           fi
           args=()
           if [ -n "$BASE_IMAGE" ]; then args+=(--build-arg "BASE=$BASE_IMAGE"); fi
-          docker build -t "localhost:5000/warmctl/runtime:$IMAGE_TAG" \
+          docker run -d --name release-registry -p 127.0.0.1:5000:5000 registry:2
+          docker buildx build --platform linux/amd64 --provenance=false \
+            --output "type=image,name=localhost:5000/warmctl/runtime:$IMAGE_TAG,push=true,registry.insecure=true,oci-mediatypes=true,compression=zstd" \
             -f deploy/kubernetes/Dockerfile --build-context cuinterpose=bin/cuinterpose \
             --build-arg "VERSION=$RELEASE" "${args[@]}" .
       - name: Verify runtime programs and native plugin
@@ -115,12 +121,29 @@ jobs:
           path.write_text(json.dumps(config))
           path.chmod(0o600)
           PY
-          docker run -d --name release-registry -p 127.0.0.1:5000:5000 registry:2
-          docker push "localhost:5000/warmctl/runtime:$IMAGE_TAG"
           "$RUNNER_TEMP/regctl" registry set localhost:5000 --tls disabled
           "$RUNNER_TEMP/regctl" registry set registry.warmctl.io --blob-chunk 67108864 --blob-max 67108864
-          "$RUNNER_TEMP/regctl" image copy "localhost:5000/warmctl/runtime:$IMAGE_TAG" "registry.warmctl.io/warmctl/runtime:$IMAGE_TAG"
-          digest=$("$RUNNER_TEMP/regctl" image digest "registry.warmctl.io/warmctl/runtime:$IMAGE_TAG")
+          local=localhost:5000/warmctl/runtime:$IMAGE_TAG
+          public=registry.warmctl.io/warmctl/runtime:$IMAGE_TAG
+          # A base from this registry: mount its layers, do not upload them again.
+          base=${BASE_IMAGE:-$(sed -n 's/^ARG BASE=//p' deploy/kubernetes/Dockerfile)}
+          if [[ "$base" == registry.warmctl.io/* ]]; then
+            "$RUNNER_TEMP/regctl" manifest get "$local" --format '{{range .Layers}}{{println .Digest}}{{end}}' | sort -u > layers
+            "$RUNNER_TEMP/regctl" manifest get "$base" --platform linux/amd64 --format '{{range .Layers}}{{println .Digest}}{{end}}' | sort -u > base-layers
+            comm -12 layers base-layers | grep . > shared || true
+            echo "$(wc -l < shared) of $(wc -l < layers) layers are the base's"
+            while read -r layer; do
+              "$RUNNER_TEMP/regctl" blob copy "$base" "$public" "$layer"
+            done < shared
+          fi
+          digest=$("$RUNNER_TEMP/regctl" image digest "$local")
+          # A retry skips the layers the registry already has.
+          for try in 1 2 3 4 5; do
+            "$RUNNER_TEMP/regctl" image copy "$local" "$public" && break
+            if [ "$try" = 5 ]; then exit 1; fi
+            sleep $((try * 20))
+          done
+          test "$digest" = "$("$RUNNER_TEMP/regctl" image digest "$public")"
           printf 'registry.warmctl.io/warmctl/runtime:%s@%s\n' "$IMAGE_TAG" "$digest" | tee runtime-image.txt
           cat runtime-image.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
