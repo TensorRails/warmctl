@@ -171,6 +171,11 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Before upFrom: a pull checks the snapshot against this host with them.
+	o.StateDir, o.DockerSocket, o.CUDAExecution, o.NoVerify = c.state, c.dockerSock, c.cudaExec, c.noVerify
+	o.CRIU, o.CUDACheckpoint, o.Threads, o.Serve, o.CPUTest = c.criu, c.helper, c.threads, true, c.cpuTest
+	o.DMTCP = c.dmtcp
+	o.CUDABackend = c.cudaBackend
 	snap, stopPull, err := upFrom(ctx, snap, &o, c.state, *accept, of, cfg)
 	if err != nil {
 		return err
@@ -180,10 +185,6 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if o.ID == "" {
 		o.ID = filepath.Base(o.Snapshot)
 	}
-	o.StateDir, o.DockerSocket, o.CUDAExecution, o.NoVerify = c.state, c.dockerSock, c.cudaExec, c.noVerify
-	o.CRIU, o.CUDACheckpoint, o.Threads, o.Serve, o.CPUTest = c.criu, c.helper, c.threads, true, c.cpuTest
-	o.DMTCP = c.dmtcp
-	o.CUDABackend = c.cudaBackend
 	if err := restore.Run(ctx, o); err != nil {
 		o.Progress.Printf("up failed: %v", err)
 		return err
