@@ -19,7 +19,7 @@ var updateHelp = flag.Bool("update", false, "rewrite testdata/help from the curr
 // is a deliberate -update).
 var helpCommands = []string{
 	"", "build", "snapshot", "bake", "up", "restore", "ps", "down", "stop", "images", "ls", "catalog",
-	"push", "pull", "mirror", "verify", "compress", "gc", "doctor", "hardware", "profile",
+	"push", "pull", "mirror", "verify", "compress", "gc", "doctor", "hardware", "profile", "agent",
 }
 
 func TestHelpGolden(t *testing.T) {
@@ -60,6 +60,27 @@ func TestHelpGolden(t *testing.T) {
 		}
 		if got != string(want) {
 			t.Errorf("warmctl %s -h changed:\n--- got\n%s\n--- want\n%s", name, got, want)
+		}
+	}
+}
+
+// Every command has a help text, and names in it only flags it has.
+func TestHelpTexts(t *testing.T) {
+	names := append(commandNames(), "agent")
+	for _, name := range names {
+		if name == "version" || name == "help" {
+			continue
+		}
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), []string{"help", name}, &stdout, &stderr, "test")
+		if code != 0 || stderr.Len() > 0 || !strings.Contains(stdout.String(), "Usage:\n  warmctl "+name+" ") ||
+			strings.HasPrefix(stdout.String(), "\n") {
+			t.Errorf("help %s: exit %d, stderr %q\n%s", name, code, stderr.String(), stdout.String())
+		}
+		for _, f := range helpTexts[name].common {
+			if !strings.Contains(stdout.String(), "\n  --"+f) {
+				t.Errorf("help %s has no flag --%s", name, f)
+			}
 		}
 	}
 }

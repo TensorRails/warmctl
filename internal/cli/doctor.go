@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -26,15 +25,14 @@ import (
 
 // runDoctor checks what snapshots need from this host and prints one line
 // per check.
-func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runDoctor(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("doctor")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
 	var dirs list
-	inPlace := fs.Bool("in-place", false, "check what build --in-place and up --mode in-place need in this container, "+
+	inPlace := fs.Bool("in-place", false, "check what build --in-place and up --in-place need in this container, "+
 		"not Docker (the default without a Docker socket)")
 	fs.Var(&dirs, "profile-dir", "extra directory of profile YAML files and a hardware.yaml (repeatable)")
-	if _, err := positionals(fs, args); err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -131,11 +129,11 @@ func findCUDA() (string, error) {
 }
 
 // doctorInPlace checks the mode without Docker, build --in-place and up
-// --mode in-place: DMTCP in this container (docs/dmtcp.md). It changes
+// --in-place: DMTCP in this container (docs/dmtcp.md). It changes
 // nothing here.
 func doctorInPlace(ctx context.Context, sock string, asked bool, dirs []string, stdout io.Writer,
 	check func(string, bool, string), line func(string, string, string)) {
-	fmt.Fprintln(stdout, "mode: in place, without Docker (build --in-place, up --mode in-place)")
+	fmt.Fprintln(stdout, "mode: in place, without Docker (build --in-place, up --in-place)")
 	c := thisContainer()
 	if asked {
 		line("skip", "docker", "not used in place")

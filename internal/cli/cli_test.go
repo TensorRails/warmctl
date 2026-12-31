@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"io"
+	"net"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestAliases(t *testing.T) {
 	} {
 		for _, name := range c.names {
 			var stdout, stderr bytes.Buffer
-			if code := Run(context.Background(), []string{name}, &stdout, &stderr, "test"); code != 1 ||
+			if code := Run(context.Background(), []string{name}, &stdout, &stderr, "test"); code != 2 ||
 				!strings.Contains(stderr.String(), c.want) {
 				t.Errorf("%s: exit %d, %q", name, code, stderr.String())
 			}
@@ -130,5 +131,103 @@ func TestParse(t *testing.T) {
 	fs.SetOutput(io.Discard)
 	if _, err := parse(fs, []string{"a", "b"}); err == nil {
 		t.Error("two positional arguments accepted")
+	}
+}
+
+// What warmctl cannot take is refused with exit code 2, before any work, and
+// says what to do.
+func TestRefusedArguments(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	dir := t.TempDir()
+	for args, want := range map[string]string{
+		"dcotor":                            `did you mean "doctor"?`,
+		"frobnicate":                        "`warmctl help` lists the commands",
+		"up x --lsten :80":                  "flag provided but not defined: -lsten",
+		"up " + dir + " --canary bitwize":   `--canary "bitwize": want bitwise, tolerance, warn or off`,
+		"up " + dir + " --progress yaml":    "want auto, plain or jsonl",
+		"up " + dir + " --cuda-execution x": "want auto, serial, parallel or parallel-all",
+		"up " + dir + " --cuda-backend x":   "want auto, driver or cli",
+		"up " + dir + " --mode pod":         "want auto, host or in-place",
+		"up a b":                            `unexpected argument "b"`,
+		"up a --in-place --mode host":       "contradict",
+		"build extra":                       `unexpected argument "extra"`,
+		"gc foo":                            `unexpected argument "foo"`,
+		"ps foo":                            `unexpected argument "foo"`,
+		"doctor extra":                      `unexpected argument "extra"`,
+		"images a b":                        `unexpected argument "b"`,
+		"images " + dir:                     "is a directory",
+		"catalog a b":                       `unexpected argument "b"`,
+		"profile":                           "profile needs list",
+		"profile list foo":                  `unexpected argument "foo"`,
+		"profile frob":                      "unknown profile command",
+		"pull":                              "pull needs one NAME",
+		"push " + dir:                       "push needs",
+		"mirror --all-platforms":            "mirror needs",
+		"compress a":                        "compress needs",
+		"build --profile a --model-dir b --output c --backend d": "want auto, criu or dmtcp",
+	} {
+		var stdout, stderr bytes.Buffer
+		code := Run(context.Background(), strings.Fields(args), &stdout, &stderr, "test")
+		if code != 2 || !strings.Contains(stderr.String(), want) || stdout.Len() > 0 {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	for _, arg := range []string{"version", "--version"} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), []string{arg}, &stdout, &stderr, "v9"); code != 0 ||
+			stdout.String() != "warmctl v9\n" {
+			t.Errorf("%s: exit %d, %q", arg, code, stdout.String())
+		}
+	}
+}
+
+// A port in use and a missing directory stop up before Docker is needed or
+// anything is pulled.
+func TestUpChecksFirst(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	busy := l.Addr().String()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--mode", "host", "--listen", busy, "some-model"}, "--listen " + busy + ": the address is in use"},
+		{[]string{"--in-place", "--run-dir", t.TempDir(), "--listen", busy, t.TempDir()}, "the address is in use"},
+		{[]string{"./nosuch"}, "./nosuch"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(context.Background(), append([]string{"up"}, c.args...), &stdout, &stderr, "test"); code != 1 ||
+			!strings.Contains(stderr.String(), c.want) {
+			t.Errorf("up %v: exit %d, %q", c.args, code, stderr.String())
+		}
+	}
+}
+
+// The flag of profile works after its command too, and "--" ends the flags.
+func TestPositionals(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"profile", "list", "--dir", "/nosuch"}, &stdout, &stderr,
+		"test"); code != 1 || !strings.Contains(stderr.String(), "--dir: stat /nosuch") {
+		t.Errorf("exit %d, %q", code, stderr.String())
+	}
+	fs := newFlags("up")
+	x := fs.Bool("x", false, "")
+	got, err := positionals(fs, []string{"a", "--x", "b", "--", "--c"})
+	if err != nil || !*x || strings.Join(got, " ") != "a b --c" {
+		t.Errorf("%v %v %v", got, *x, err)
+	}
+}
+
+func TestImagesEmpty(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"images", "--state-dir", t.TempDir()}, &stdout, &stderr, "test")
+	if code != 0 || stdout.Len() > 0 || !strings.Contains(stderr.String(), "warmctl catalog") {
+		t.Errorf("exit %d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }

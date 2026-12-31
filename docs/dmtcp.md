@@ -26,7 +26,7 @@ socket, and with `--in-place` elsewhere. It only reads, so it can run before or 
 warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /nv/models/qwen3-8b --output /snap/q8 --compress
 rsync -a --exclude manifest.json /snap/q8/ /nv/snap/q8/ && cp /snap/q8/manifest.json /nv/snap/q8/
 # In any other pod of the same image, GPU model and driver:
-warmctl up /nv/snap/q8 --mode in-place        # or up NAME: the index entry this host can restore
+warmctl up /nv/snap/q8 --in-place        # or up NAME: the index entry this host can restore
 ```
 
 ## Large local images and the versioned fork
@@ -45,9 +45,9 @@ defaults. Compressed streams and older DMTCP builds keep ordinary reading.
 and erase its memory-pass benefit. Profiling is opt-in:
 
 ```bash
-DMTCP_RESTART_PROFILE=1 warmctl up SNAPSHOT --mode in-place
+DMTCP_RESTART_PROFILE=1 warmctl up SNAPSHOT --in-place
 # Compare with the ordinary reader:
-DMTCP_RESTART_HUGEPAGES=0 DMTCP_RESTART_READERS=1 warmctl up SNAPSHOT --mode in-place
+DMTCP_RESTART_HUGEPAGES=0 DMTCP_RESTART_READERS=1 warmctl up SNAPSHOT --in-place
 ```
 
 **One H200, Qwen3.8-Flash-Next-NVFP4, local snapshot with hot file cache:**

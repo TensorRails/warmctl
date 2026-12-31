@@ -28,7 +28,7 @@ func canRestoreVendor(m manifest.Manifest, inPlace bool, here string) error {
 		return errors.New("an AMD snapshot needs the dmtcp backend and libkfdreplay; this one names neither")
 	}
 	if !inPlace {
-		return errors.New("an AMD snapshot restores in place (--mode in-place), in the ROCm runtime image")
+		return errors.New("an AMD snapshot restores in place (--in-place), in the ROCm runtime image")
 	}
 	if err := kfdreplay.Same(*m.Process.GPULib); err != nil {
 		return fmt.Errorf("the snapshot's processes mapped libkfdreplay %s, which this container lacks: %w "+

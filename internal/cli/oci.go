@@ -39,21 +39,8 @@ func (f *ociFlags) options(p *progress.Log) oci.Options {
 	return oci.Options{PlainHTTP: f.plainHTTP, Concurrency: f.concurrency, Log: p.Printf, Track: p.Track}
 }
 
-// positionals splits leading and trailing positional arguments from flags.
-func positionals(fs *flag.FlagSet, args []string) ([]string, error) {
-	var out []string
-	for len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		out, args = append(out, args[0]), args[1:]
-	}
-	if err := fs.Parse(args); err != nil {
-		return nil, err
-	}
-	return append(out, fs.Args()...), nil
-}
-
-func runPush(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("push", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runPush(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("push")
 	var f ociFlags
 	f.register(fs)
 	chunk := fs.String("chunk-size", "0", "upload blobs larger than this in chunks of this size, e.g. 64MiB "+
@@ -68,7 +55,7 @@ func runPush(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return err
 	}
 	if len(pos) != 2 || reference(pos[1], cfg) == "" {
-		return errors.New("usage: warmctl push SNAPSHOT_DIR NAME|oci://REGISTRY/REPO[:TAG] [--chunk-size SIZE]")
+		return usagef("push needs a snapshot directory and where to push it: NAME, oci://REGISTRY/REPO[:TAG] or dir:PATH")
 	}
 	size, err := parseSize(*chunk)
 	if err != nil {
@@ -146,14 +133,13 @@ func parseSize(s string) (int64, error) {
 	return v * mult, nil
 }
 
-func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runPull(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("pull")
 	var f ociFlags
 	f.register(fs)
 	state := fs.String("state-dir", DefaultState, "state directory (blob store)")
 	output := fs.String("output", "", "snapshot directory to create (default: <state>/pulled/<digest>)")
-	mode := fs.String("mode", restore.ModeAuto, "where the snapshot will restore, as up's --mode: of an index's "+
+	mode := modeFlags(fs, "where the snapshot will restore, as up's --mode: of an index's "+
 		"entries, one this host can restore that way (auto, host or in-place)")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
 	tools := dmtcp.DefaultTools()
@@ -162,21 +148,25 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	where, err := mode()
+	if err != nil {
+		return err
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 || reference(pos[0], cfg) == "" {
-		return errors.New("usage: warmctl pull NAME[:TAG]|oci://REGISTRY/REPO[:TAG] [--output DIR]")
+		return usagef("pull needs one NAME[:TAG], oci://REGISTRY/REPO[:TAG] or dir:PATH")
 	}
 	// From an index, a snapshot on hardware this host has, busy or not, that
 	// it can restore the way up will: CRIU through Docker or in a privileged
 	// pod, DMTCP in place, so a pod without privileges takes the DMTCP one.
 	// A host that is neither (no Docker, not the runtime image) takes either.
 	restorable := func(manifest.Manifest) error { return nil }
-	if inPlace, _, err := restore.Choose(ctx, *mode, hostProbe(*sock)); err == nil {
+	if inPlace, _, err := restore.Choose(ctx, where, hostProbe(*sock)); err == nil {
 		restorable = func(m manifest.Manifest) error { return restore.CanRestore(m, inPlace, tools) }
-	} else if *mode != restore.ModeAuto {
+	} else if where != restore.ModeAuto {
 		return err
 	}
 	fits := func(m manifest.Manifest) error {
@@ -326,17 +316,24 @@ func cacheSnapshot(ctx context.Context, ref, dir string, cfg config.Config, o oc
 
 // runImages lists the snapshots this host recorded, or a repository's tags.
 func runImages(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("images", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("images")
 	var f ociFlags
 	f.register(fs)
 	state := fs.String("state-dir", DefaultState, "state directory")
-	pos, err := positionals(fs, args)
+	name, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) == 1 && oci.IsRef(pos[0]) {
-		repo, _, err := oci.Repository(pos[0], f.options(progress.New(stderr, "plain")))
+	if name != "" {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		ref := reference(name, cfg)
+		if !oci.IsRef(ref) {
+			return usagef("images lists the tags of a registry's model, and %q is a directory", name)
+		}
+		repo, _, err := oci.Repository(ref, f.options(progress.New(stderr, "plain")))
 		if err != nil {
 			return err
 		}
@@ -347,7 +344,7 @@ func runImages(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	raw, _ := os.ReadFile(filepath.Join(*state, "snapshots.txt"))
-	seen := map[string]bool{}
+	seen, listed := map[string]bool{}, false
 	for _, dir := range strings.Fields(string(raw)) {
 		if seen[dir] {
 			continue
@@ -355,7 +352,11 @@ func runImages(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		seen[dir] = true
 		if m, err := manifest.Read(filepath.Join(dir, "manifest.json")); err == nil {
 			fmt.Fprintf(stdout, "%s\t%s\n", dir, snapshot.Describe(m))
+			listed = true
 		}
+	}
+	if !listed {
+		fmt.Fprintln(stderr, "no snapshots on this host; warmctl catalog lists the registry's")
 	}
 	return nil
 }

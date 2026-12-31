@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -41,15 +40,14 @@ type catalogRow struct {
 // runCatalog lists the platforms of the registry's models that this host
 // can restore, or publishes a catalog file.
 func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("catalog", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := newFlags("catalog")
 	var f ociFlags
 	f.register(fs)
 	all := fs.Bool("all", false, "also list the platforms this host cannot restore, with the reason")
 	asJSON := fs.Bool("json", false, "print JSON")
 	publish := fs.String("publish", "", "publish this catalog YAML file to the registry")
 	state := fs.String("state-dir", DefaultState, "state directory")
-	pos, err := positionals(fs, args)
+	where, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
@@ -58,10 +56,8 @@ func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		return err
 	}
 	ns := cfg.Registry
-	if len(pos) == 1 {
-		ns = strings.TrimSuffix(strings.TrimPrefix(pos[0], oci.Scheme), "/")
-	} else if len(pos) > 1 {
-		return errors.New("usage: warmctl catalog [REGISTRY/NAMESPACE] [--all] [--json] [--publish FILE]")
+	if where != "" {
+		ns = strings.TrimSuffix(strings.TrimPrefix(where, oci.Scheme), "/")
 	}
 	o := f.options(progress.New(stderr, "plain"))
 	repo, _, err := oci.Repository(oci.Scheme+ns+"/"+oci.CatalogRepository, o)

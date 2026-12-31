@@ -1,9 +1,13 @@
-exit 1
+exit 0
 --- stdout
+Remove the blobs no snapshot on this host uses.
+
+Usage:
+  warmctl gc [flags]
+
+Flags:
+  --dry-run
+        only report
+  --state-dir string
+        state directory (default /var/lib/warmctl)
 --- stderr
-Usage of gc:
-  -dry-run
-    	only report
-  -state-dir string
-    	state directory (default "/var/lib/warmctl")
-error: flag: help requested

@@ -3,12 +3,13 @@ exit 2
 --- stderr
 usage: warmctl <command> [flags]
 
-  build         bake a warmed engine into a snapshot (aliases: snapshot, bake)
+  build         snapshot a warmed engine (aliases: snapshot, bake)
   up            serve a snapshot: a directory, a NAME[:TAG] of the registry or
                 oci://REGISTRY/REPO[:TAG], pulled first when needed (alias: restore)
   ps            list the instances serving on this host
   down          stop an instance (alias: stop)
-  images        list the snapshots on this host, or oci://REPO's tags (alias: ls)
+  images        list the snapshots on this host, or a model's tags in the
+                registry: images NAME (alias: ls)
   catalog       list the registry's models this host can restore
   push|pull     move snapshots through an OCI registry or a directory (dir:PATH)
   mirror        copy models into another registry or a directory (a shared cache)
@@ -20,4 +21,6 @@ usage: warmctl <command> [flags]
   hardware      list the GPU models snapshots support and mark this host's
   profile       inspect profiles: list, check, show ID, argv ID
   agent         container side of build and up (internal)
-  version
+  version       print warmctl's version
+
+warmctl help COMMAND shows a command's arguments, flags and examples.

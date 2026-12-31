@@ -1,0 +1,11 @@
+exit 0
+--- stdout
+The container side of build and up (internal).
+
+Usage:
+  warmctl agent --config FILE
+
+Flags:
+  --config string
+        agent config written by the host
+--- stderr

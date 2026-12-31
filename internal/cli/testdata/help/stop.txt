@@ -1,12 +1,15 @@
-exit 1
+exit 0
 --- stdout
+Stop an instance that `warmctl ps` lists.
+
+Usage:
+  warmctl down ID [flags]
+
+Flags:
+  --docker string
+        Docker socket (default /var/run/docker.sock)
+  --grace duration
+        how long the engine gets to stop (default 30s)
+  --state-dir string
+        state directory (default /var/lib/warmctl)
 --- stderr
-Usage of down:
-  -docker string
-    	Docker socket (default "/var/run/docker.sock")
-  -grace duration
-    	how long the engine gets to stop (default 30s)
-  -state-dir string
-    	state directory (default "/var/lib/warmctl")
-error: flag: help requested
-down needs an instance id

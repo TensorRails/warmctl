@@ -1,5 +1,8 @@
-exit 1
+exit 0
 --- stdout
+Copy a snapshot with its process images and weights stored as zstd frames, for network
+storage.
+
+Usage:
+  warmctl compress SNAPSHOT_DIR NEW_DIR
 --- stderr
-Usage of compress:
-error: flag: help requested

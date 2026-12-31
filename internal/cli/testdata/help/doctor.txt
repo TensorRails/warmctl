@@ -1,11 +1,22 @@
-exit 1
+exit 0
 --- stdout
+Check that this host can build and restore snapshots. It changes nothing.
+
+Usage:
+  warmctl doctor [flags]
+
+Examples:
+  warmctl doctor
+  warmctl doctor --in-place    # in a container without Docker
+
+Flags:
+  --in-place
+        check what build --in-place and up --in-place need in this container, not Docker
+        (the default without a Docker socket)
+
+Other flags:
+  --docker string
+        Docker socket (default /var/run/docker.sock)
+  --profile-dir value
+        extra directory of profile YAML files and a hardware.yaml (repeatable)
 --- stderr
-Usage of doctor:
-  -docker string
-    	Docker socket (default "/var/run/docker.sock")
-  -in-place
-    	check what build --in-place and up --mode in-place need in this container, not Docker (the default without a Docker socket)
-  -profile-dir value
-    	extra directory of profile YAML files and a hardware.yaml (repeatable)
-error: flag: help requested

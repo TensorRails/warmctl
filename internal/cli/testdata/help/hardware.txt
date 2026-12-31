@@ -1,7 +1,11 @@
-exit 1
+exit 0
 --- stdout
+List the GPU models snapshots support and mark this host's.
+
+Usage:
+  warmctl hardware [flags]
+
+Flags:
+  --dir value
+        extra directory with a hardware.yaml (repeatable)
 --- stderr
-Usage of hardware:
-  -dir value
-    	extra directory with a hardware.yaml (repeatable)
-error: flag: help requested

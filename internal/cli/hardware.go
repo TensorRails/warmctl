@@ -3,8 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -17,17 +15,12 @@ import (
 
 // runHardware prints the hardware table, the shipped rows and those of a
 // hardware.yaml in each --dir, and marks the rows of this host's GPUs.
-func runHardware(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("hardware", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func runHardware(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("hardware")
 	var dirs list
 	fs.Var(&dirs, "dir", "extra directory with a hardware.yaml (repeatable)")
-	pos, err := positionals(fs, args)
-	if err != nil {
+	if err := flagsOnly(fs, args); err != nil {
 		return err
-	}
-	if len(pos) > 0 {
-		return errors.New("usage: warmctl hardware [--dir DIR]")
 	}
 	table, err := profileLoader(dirs).Hardware()
 	if err != nil {

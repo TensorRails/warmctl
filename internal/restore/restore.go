@@ -326,7 +326,7 @@ func canRestore(m manifest.Manifest, inPlace bool, tools dmtcp.Tools,
 		return nil
 	case manifest.BackendDMTCP:
 		if !inPlace {
-			return errors.New("a DMTCP snapshot restarts in place (--mode in-place), in a container like the " +
+			return errors.New("a DMTCP snapshot restarts in place (--in-place), in a container like the " +
 				"one it was taken in")
 		}
 		return tools.Check()

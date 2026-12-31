@@ -1,8 +1,11 @@
-exit 1
+exit 0
 --- stdout
+Check a snapshot directory against its manifest.
+
+Usage:
+  warmctl verify SNAPSHOT_DIR [flags]
+
+Flags:
+  --deep
+        hash every file
 --- stderr
-Usage of verify:
-  -deep
-    	hash every file
-error: flag: help requested
-verify needs a snapshot directory

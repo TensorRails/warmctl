@@ -78,13 +78,13 @@ receiver; after admit an in-place restore copies its new lines to stderr, so
 
 `up` decides before it opens anything or pulls:
 
-1. `--mode host` or `--mode in-place` wins.
+1. `--mode host` or `--in-place` (`--mode in-place`) wins.
 2. `/opt/warmctl/RUNTIME` exists: this is the warmctl runtime image, built
    from [deploy/kubernetes/Dockerfile](../deploy/kubernetes/Dockerfile),
    which writes it last (`warmctl=VERSION`, `base=IMAGE`). Restore in place.
 3. No marker and the Docker API answers: a host restore, as before.
-4. Neither: fail, "docker not found and this is not the warmctl runtime
-   image: install Docker, or run the warmctl image in Kubernetes".
+4. Neither: fail, and name both ways out: `--in-place` in a container
+   without Docker, or Docker on a GPU host.
 
 A missing Docker socket proves nothing (a bare host may not have Docker),
 and a container proves nothing either (Docker-in-Docker, CI runners), so

@@ -1,13 +1,22 @@
-exit 1
+exit 0
 --- stdout
+Upload a snapshot to an OCI registry or a directory.
+
+Usage:
+  warmctl push SNAPSHOT_DIR NAME|oci://REGISTRY/REPO[:TAG]|dir:PATH [flags]
+
+Examples:
+  warmctl push /snaps/qwen3-8b ghcr.io/you/qwen3-8b
+  warmctl push /snaps/qwen3-8b dir:/mnt/shared/qwen3-8b
+
+Flags:
+  --chunk-size string
+        upload blobs larger than this in chunks of this size, e.g. 64MiB (0: whole
+        blobs, chunks only after the registry refuses one as too large)
+  --concurrency int
+        blobs transferred at once (0: 64)
+  --piece-size string
+        split files larger than this into layers of this size (default 64MiB)
+  --plain-http
+        talk to the registry over plain HTTP
 --- stderr
-Usage of push:
-  -chunk-size string
-    	upload blobs larger than this in chunks of this size, e.g. 64MiB (0: whole blobs, chunks only after the registry refuses one as too large) (default "0")
-  -concurrency int
-    	blobs transferred at once (0: 64)
-  -piece-size string
-    	split files larger than this into layers of this size (default "64MiB")
-  -plain-http
-    	talk to the registry over plain HTTP
-error: flag: help requested

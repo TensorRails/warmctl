@@ -170,7 +170,7 @@ func (r *restore) admit(context.Context) error {
 	}
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
-		return err
+		return listenError(listen, err)
 	}
 	r.listener = r.o.TLS.Listen(l)
 	r.gw = gateway.New(filepath.Join(r.dir, "io", "inference.sock"), func() {

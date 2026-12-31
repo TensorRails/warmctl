@@ -11,6 +11,26 @@
   log, they stay plain lines, now fewer: every 5 seconds for the first 30,
   then every 30, and at once when a new stage begins. `--progress auto` is the new
   default of `up` and `build`; `--progress plain` always writes lines.
+- Without Docker `up` now points to `--in-place`, a new short form of
+  `--mode in-place` for `up` and `pull`, instead of only to installing Docker.
+- `warmctl CMD --help` says what the command does, how to call it and with
+  what examples, and lists the flags most runs need first. It goes to stdout
+  and exits with 0. `warmctl help CMD` and `warmctl --version` work, and a
+  mistyped command gets a suggestion.
+- Values no flag takes are refused before any work, such as `--canary bitwize`,
+  which chose a laxer check in silence. So are a `--listen` address in use,
+  which a restore through Docker found out only at its end, and a snapshot
+  directory that is not there.
+- Arguments a command does not take are refused, not ignored. Flags may stand
+  anywhere among the arguments of every command. `warmctl images NAME` lists
+  the tags of a model in the registry; it printed nothing.
+- **Exit codes:** a command line warmctl cannot take exits with 2, as an unknown
+  command did, not 1.
+- An interrupted pull no longer hangs while the kernel writes the snapshot to a
+  slow disk. It says that it syncs what it has for the next pull to resume, and
+  a second Ctrl-C drops that and quits.
+- The README builds Qwen3-8B with `qwen3-8b-h100-tp1` (32 K context), not a
+  minimal profile of 2048 tokens.
 
 ## v2.0.0-beta.21 — 2026-12-31
 
