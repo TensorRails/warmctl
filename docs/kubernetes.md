@@ -250,7 +250,8 @@ The image's command is `up` and its last layer the marker
 snapshot's `launch.image`: every library the restored processes map comes
 from it. The image's marker records its base and an in-place restore
 refuses a snapshot taken in another image. One runtime image serves
-every snapshot of that vLLM image.
+every snapshot of that vLLM image. Where a model has snapshots for several
+images, `up NAME` takes the one of this base.
 
 ## Preflight in the pod
 

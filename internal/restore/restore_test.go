@@ -371,3 +371,23 @@ func TestCanRestore(t *testing.T) {
 		t.Errorf("criu in an unprivileged pod: %v", err)
 	}
 }
+
+func TestFitsRuntime(t *testing.T) {
+	base := "example.com/vllm:x@sha256:" + strings.Repeat("a", 64)
+	marker := t.TempDir() + "/RUNTIME"
+	if err := os.WriteFile(marker, []byte("warmctl=v1\nbase="+base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var m manifest.Manifest
+	m.Launch.Image = base
+	if err := fitsRuntime(m, marker); err != nil {
+		t.Fatal(err)
+	}
+	m.Launch.Image = "example.com/vllm:y@sha256:" + strings.Repeat("b", 64)
+	if err := fitsRuntime(m, marker); err == nil {
+		t.Fatal("a snapshot of another image fits")
+	}
+	if err := fitsRuntime(m, marker+".none"); err != nil {
+		t.Fatalf("without a marker: %v", err)
+	}
+}

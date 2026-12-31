@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A model's repository holds snapshots for several engine images side by side.
+  A push replaces only the snapshot of the same platform, driver, backend and
+  image; its tag ends with the image's digest
+  (`1xh100-80gb-sxm-580.196.07-1f5fbcbf`). In the runtime image `up NAME` takes the
+  snapshot built in that image's base, through Docker the newest one. Runtime images
+  up to v2.0.0-beta.24 take the first that fits the GPUs, which stays the older one.
+
 ## v2.0.0-beta.24 — 2026-12-31
 
 - cuInterpose is v0.4.1 (was v0.2.0-rc.2). From NVIDIA's changes: allocations

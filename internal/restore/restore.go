@@ -303,7 +303,22 @@ func stageRoom(dir string, free, need int64, encoded bool) (bool, error) {
 // container that may checkpoint. A DMTCP snapshot restarts only in place,
 // in a container like the one it was taken in, with DMTCP installed.
 func CanRestore(m manifest.Manifest, inPlace bool, tools dmtcp.Tools) error {
-	return canRestore(m, inPlace, tools, host.ProbeBackend)
+	if err := canRestore(m, inPlace, tools, host.ProbeBackend); err != nil || !inPlace {
+		return err
+	}
+	// Of a model's snapshots, the one taken in this image's base.
+	return fitsRuntime(m, run.RuntimeFile)
+}
+
+// fitsRuntime refuses a snapshot taken in another image than the one the
+// runtime image marked by file was built FROM. Without a marker checkBase
+// warns.
+func fitsRuntime(m manifest.Manifest, file string) error {
+	rt, ok, err := run.ReadRuntime(file)
+	if err != nil || !ok {
+		return err
+	}
+	return checkImage(rt.Base, m.Launch.Image)
 }
 
 func canRestore(m manifest.Manifest, inPlace bool, tools dmtcp.Tools,
