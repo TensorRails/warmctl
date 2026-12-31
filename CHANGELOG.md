@@ -16,6 +16,11 @@
 - `warmctl_vllm` drops CPU backup tensors that vLLM >= 0.36 creates during
   `sleep(2)` for `weights` allocations holding non-Parameter buffers, keeping
   the checkpoint dump small and avoiding leaked pinned host memory after restore.
+- TensorRails DMTCP `v5.0.0-warmctl.4`: a snapshot of vLLM v0.36.0 restores in the
+  runtime image. The engine aborted there ("epollwait on fd 17 failed with 9"):
+  DMTCP lost the epoll of a Go library in the image. From `v5.0.0-warmctl.3`,
+  `fork()` no longer hangs when `pthread_atfork` handlers wait for other threads.
+  Bake DMTCP snapshots again: they restore only with the DMTCP that made them.
 - A snapshot records the CUDA version of its engine's libcuda. `up` refuses to
   move one older than CUDA 13.4 from a part of an NVSwitch host to other GPUs,
   and names the GPUs it does restore on, instead of failing late or at the first
