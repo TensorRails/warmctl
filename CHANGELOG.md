@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- cuInterpose is v0.4.1 (was v0.2.0-rc.2). From NVIDIA's changes: allocations
+  that cannot be exported but that another GPU maps are restored, an export
+  stays importable after its creator releases the memory (DeepGEMM does this),
+  and an imported multicast object is no longer exported.
+- DMTCP is v5.0.0-warmctl.3: `fork()` no longer hangs when the application's
+  `pthread_atfork` handlers wait for other threads.
+- CRIU snapshots carry their own cuInterpose and restore as before. A DMTCP
+  snapshot needs the runtime image it was built in: bake it again, or restore it
+  in that image.
+
 ## v2.0.0-beta.23 — 2026-12-31
 
 - **`warmctl build MODEL_DIR` needs no profile.** vLLM takes the context length

@@ -44,7 +44,9 @@ choice is recorded in the manifest and the restore follows it.
 CUDA headers from Docker Hub). `make release` puts the four files next to the
 binary under `cuinterpose/`. A bake copies them into the snapshot's adapter
 tree, so a restore runs the exact libraries the dumped processes have loaded
-and the coordinator that wrote their state.
+and the coordinator that wrote their state. The pinned v0.4.1 speaks protocol 2
+and earlier warmctl releases (to v2.0.0-beta.23) protocol 1, so libraries and
+coordinator always come from the same build.
 
 ## Steps
 
@@ -97,6 +99,10 @@ same engine without CUDA graphs, and with graphs but without the registration,
 runs and restores. `profiles/_defaults.yaml` sets `NCCL_GRAPH_REGISTER=0`;
 the registration only matters for large buffers, and the collectives in a
 decode step are small. The 580 user-mode driver does not show the hang.
+
+cuInterpose v0.3.0 stopped NCCL from registering converted `cudaMalloc`
+memory (ai-dynamo/snapshot#673), which fixed a similar deadlock in the same
+model. Whether that is this hang has not been tested, so the setting stays.
 
 ## Cost
 
