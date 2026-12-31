@@ -185,7 +185,12 @@ jobs:
           regctl registry set localhost:5000 --tls disabled
           regctl registry set registry.warmctl.io --blob-chunk 67108864 --blob-max 67108864
           digest=$(regctl image digest "$LOCAL:$TAG")
-          regctl image copy "$LOCAL:$TAG" "$PUBLIC:$TAG"
+          # The registry answers 503 at times; a retry skips the layers it has.
+          for try in 1 2 3 4 5; do
+            regctl image copy "$LOCAL:$TAG" "$PUBLIC:$TAG" && break
+            if [ "$try" = 5 ]; then exit 1; fi
+            sleep $((try * 20))
+          done
           test "$digest" = "$(regctl image digest "$PUBLIC:$TAG")"
           printf '%s:%s@%s\n' "$PUBLIC" "$TAG" "$digest" | tee cuda-base.txt
           cat cuda-base.txt >> "$GITHUB_STEP_SUMMARY"
