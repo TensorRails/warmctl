@@ -106,13 +106,32 @@ model. Whether that is this hang has not been tested, so the setting stays.
 
 ## Restoring on other GPUs of an NVSwitch host
 
-Not confirmed: a snapshot of some of a host's GPUs restored on others of the
-same host, such as 4 of 8 B200, GPUs 0-3 to 4-7. NVIDIA's own agent fails there
-at `RestoreUnicast` with `CUDA_ERROR_INVALID_DEVICE` (ai-dynamo/snapshot#1593,
-open); it restores on the same GPUs, and a snapshot of all 8 on another host.
-warmctl has restored on other GPUs with RTX PRO 6000, which are on PCIe, and
-that says nothing about NVSwitch. Until it is tested on B200, restore such a
-snapshot on the GPUs it was built on (`--gpus`), or build it on all 8.
+It depends on the engine's `libcuda`. With 595.58 (CUDA 13.2), a snapshot of
+four of a host's eight B200 restores on its own GPUs only. On others the
+restore stops at `RestoreUnicast` with `CUDA_ERROR_INVALID_DEVICE`
+(ai-dynamo/snapshot#1593); with warmctl's default settings, which leave no
+shared memory, the restore gets through and the first request fails with an MMU
+fault (Xid 31). libcuda 615 (CUDA 13.4) and 620 (CUDA 13.5) do not have the bug.
+NVIDIA describes a cause in NVIDIA/cuda-checkpoint#48: after a restore on other
+GPUs CUDA went on using the PCI addresses of the old ones.
+
+The kernel driver may stay on 580: the forward-compatible libcuda in the image
+decides. The snapshot has to be built with it. On a 595+ host warmctl runs
+multi-GPU engines on the host's `libcuda`, so a 595 host is likely to have the
+bug whatever the image; not tested.
+
+Checked on 8×B200, driver 580.196.07, Qwen3-0.6B at TP4, 32 of 32 answers
+correct wherever it restored:
+
+| Snapshot | libcuda 595.58 | 615 | 620.70 |
+|---|---|---|---|
+| Shared memory, GPUs 0-3 to 4-7 | fails | restores | restores |
+| Shared memory, 0-3 to 2-5 | fails | not run | restores |
+| Multicast, 4-7 to 0-3 | fails | not run | restores |
+| Default settings, 0-3 to 4-7 | fails | restores (beta.23) | restores |
+| Shared memory through DMTCP, 4-7 to 0-3 | fails | not run | restores |
+
+On PCIe GPUs (RTX PRO 6000) the same move passed with libcuda 615.
 
 ## Cost
 
