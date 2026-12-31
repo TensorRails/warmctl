@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A multi-GPU CRIU snapshot built with `--output` on another file system than
+  `--state-dir` restores. Its cuInterpose libraries lost their read-only mode in
+  the copy and CRIU refused them ("has bad mode"). To repair a snapshot built
+  before: `chmod 444 SNAPSHOT/ipc/libcu*.so`.
+
 ## v2.0.0-beta.23 — 2026-12-31
 
 - **`warmctl build MODEL_DIR` needs no profile.** vLLM takes the context length
