@@ -362,11 +362,24 @@ func (b *bake) partBytes() int64 {
 	return 1 << 30
 }
 
+func anyFabric(gpus []host.GPU) bool {
+	for _, g := range gpus {
+		if g.Fabric {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *bake) hardware() manifest.Hardware {
 	h := manifest.Hardware{
 		Row: b.row, Topology: b.topology, TopologySHA256: b.topoSHA, Driver: b.gpus[0].Driver,
 		Kernel: host.Kernel(), CPUFlags: host.CPUFlags(), VLLM: b.workers[0].VLLM, CRIU: b.dumped.Version,
-		CUDA: b.cudaRes.CUDA,
+		CUDA: b.cudaRes.CUDA, Fabric: anyFabric(b.gpus),
+	}
+	if len(b.gpus) == 1 && h.Fabric {
+		b.p.Printf("warning: GPU %d has an active NVLink fabric (nvidia-fabricmanager); this snapshot "+
+			"will not restore on single-GPU hosts without NVLink fabric", b.gpus[0].Index)
 	}
 	if b.driverPaths != nil && b.launch.Env[DriverCheckEnv] == "1" {
 		h.DriverPortable, h.DriverFiles = true, b.driverPaths

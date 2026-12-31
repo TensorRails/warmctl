@@ -103,7 +103,7 @@ whole of it but the Service:
 ```yaml
 containers:
   - name: warmctl
-    image: registry.warmctl.io/warmctl/runtime:latest
+    image: registry.warmctl.io/warmctl/runtime:v2.0.0-beta.23
     args: [up, gpt-oss-120b]
     securityContext: {privileged: true}
     resources:
@@ -232,9 +232,18 @@ DaemonSet on the GPU nodes:
 ## The image
 
 The published runtime image is `registry.warmctl.io/warmctl/runtime:latest`,
-pulled anonymously. `:latest` follows the newest release; each release is also
-tagged by version (`:v2.0.0-beta.5`), which a cluster that must not change
-under it pins. To run a copy in your own registry, or a runtime image on
+pulled anonymously. `:latest` is the newest release checked on GPUs; each
+release is also tagged by version, which a cluster that must not change under
+it pins. The release decides the vLLM, and with it the snapshots a pod can
+restore:
+
+| Runtime image | vLLM | Restores |
+|---|---|---|
+| `v2.0.0-beta.25` and later | v0.36.0 | snapshots whose tag ends with `-1f5fbcbf` |
+| up to `v2.0.0-beta.23` | cu134-nightly | snapshots with the short tag |
+
+A model that has only the older snapshots needs `:v2.0.0-beta.23`;
+`warmctl images NAME` lists its tags. To run a copy in your own registry, or a runtime image on
 another vLLM base, build it:
 
 ```
@@ -250,7 +259,8 @@ The image's command is `up` and its last layer the marker
 snapshot's `launch.image`: every library the restored processes map comes
 from it. The image's marker records its base and an in-place restore
 refuses a snapshot taken in another image. One runtime image serves
-every snapshot of that vLLM image.
+every snapshot of that vLLM image. Where a model has snapshots for several
+images, `up NAME` takes the one of this base.
 
 ## Preflight in the pod
 
@@ -356,7 +366,7 @@ On a managed Kubernetes cluster, one 8×H100 node group with the GPU Operator:
    node, the platform tag; `warmctl catalog --all`), and which mode the
    toolkit runs in (legacy hook or CDI; `kubectl get clusterpolicy -o
    yaml`, `cdi.enabled`).
-2. Apply `node-prep.yaml` (it pulls `runtime:latest`); wait for the pull.
+2. Apply `node-prep.yaml` (it pulls the runtime image); wait for the pull.
 3. Apply `warmctl.yaml`; read `kubectl logs`: preflight warnings (driver
    library path, memory), CRIU's restore log on failure.
 4. Pass: `/health` 200, the canary bitwise as on the host, the restore time

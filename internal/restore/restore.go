@@ -303,7 +303,22 @@ func stageRoom(dir string, free, need int64, encoded bool) (bool, error) {
 // container that may checkpoint. A DMTCP snapshot restarts only in place,
 // in a container like the one it was taken in, with DMTCP installed.
 func CanRestore(m manifest.Manifest, inPlace bool, tools dmtcp.Tools) error {
-	return canRestore(m, inPlace, tools, host.ProbeBackend)
+	if err := canRestore(m, inPlace, tools, host.ProbeBackend); err != nil || !inPlace {
+		return err
+	}
+	// Of a model's snapshots, the one taken in this image's base.
+	return fitsRuntime(m, run.RuntimeFile)
+}
+
+// fitsRuntime refuses a snapshot taken in another image than the one the
+// runtime image marked by file was built FROM. Without a marker checkBase
+// warns.
+func fitsRuntime(m manifest.Manifest, file string) error {
+	rt, ok, err := run.ReadRuntime(file)
+	if err != nil || !ok {
+		return err
+	}
+	return checkImage(rt.Base, m.Launch.Image)
 }
 
 func canRestore(m manifest.Manifest, inPlace bool, tools dmtcp.Tools,
@@ -480,7 +495,28 @@ func Compatible(h manifest.Hardware, gpus []host.GPU, topology string, flags []s
 	if missing := host.MissingFlags(h.CPUFlags, flags); len(missing) > 0 {
 		return fmt.Errorf("this CPU lacks %v that the donor's had", missing)
 	}
+	if err := fabricCompatible(h, gpus); err != nil {
+		return err
+	}
 	return movable(h, gpus)
+}
+
+// fabricCompatible refuses a snapshot built on an active NVLink fabric
+// (nvidia-fabricmanager) when the receiver has no active fabric: CUDA
+// restores the process's fabric memory handles, then cuMemMap / wake_up
+// fails with "operation not supported" (dmesg: "Fabric vaspace object not
+// available"). A non-fabric snapshot restores on both.
+func fabricCompatible(h manifest.Hardware, gpus []host.GPU) error {
+	if !h.Fabric {
+		return nil
+	}
+	for _, g := range gpus {
+		if !g.Fabric {
+			return fmt.Errorf("GPU %d has no active NVLink fabric (nvidia-fabricmanager), which the donor host had: "+
+				"restore on a fabric-enabled host, or rebuild the snapshot without NVLink fabric", g.Index)
+		}
+	}
+	return nil
 }
 
 func (r *restore) diagnose() {

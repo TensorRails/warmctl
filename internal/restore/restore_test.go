@@ -371,3 +371,80 @@ func TestCanRestore(t *testing.T) {
 		t.Errorf("criu in an unprivileged pod: %v", err)
 	}
 }
+
+func TestFitsRuntime(t *testing.T) {
+	base := "example.com/vllm:x@sha256:" + strings.Repeat("a", 64)
+	marker := t.TempDir() + "/RUNTIME"
+	if err := os.WriteFile(marker, []byte("warmctl=v1\nbase="+base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var m manifest.Manifest
+	m.Launch.Image = base
+	if err := fitsRuntime(m, marker); err != nil {
+		t.Fatal(err)
+	}
+	m.Launch.Image = "example.com/vllm:y@sha256:" + strings.Repeat("b", 64)
+	if err := fitsRuntime(m, marker); err == nil {
+		t.Fatal("a snapshot of another image fits")
+	}
+	if err := fitsRuntime(m, marker+".none"); err != nil {
+		t.Fatalf("without a marker: %v", err)
+	}
+}
+
+// A snapshot built on an active NVLink fabric (nvidia-fabricmanager) needs an
+// active fabric on restore; a non-fabric snapshot restores on both.
+func TestCompatibleNVLinkFabric(t *testing.T) {
+	flags := []string{"avx2", "avx512f", "sse4_2"}
+	for _, tc := range []struct {
+		name           string
+		donorFabric    bool
+		receiverFabric bool
+		ok             bool
+	}{
+		{"fabric to fabric", true, true, true},
+		{"fabric to non-fabric", true, false, false},
+		{"non-fabric to fabric", false, true, true},
+		{"non-fabric to non-fabric", false, false, true},
+	} {
+		h := donor()
+		h.Fabric = tc.donorFabric
+		g := receiver()
+		for i := range g {
+			g[i].Fabric = tc.receiverFabric
+		}
+		err := Compatible(h, g, "nvlink", flags)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: got %v, want ok=%v", tc.name, err, tc.ok)
+		}
+		if !tc.ok && err != nil && !strings.Contains(err.Error(), "NVLink fabric") {
+			t.Errorf("%s: error %q should mention NVLink fabric", tc.name, err)
+		}
+	}
+}
+
+func TestWakeErrorFabricHint(t *testing.T) {
+	base := fmt.Errorf("POST /wake_up: 500: CUDA Error: operation not supported")
+	r := &restore{
+		m:    manifest.Manifest{Hardware: manifest.Hardware{Row: profile.Hardware{TopologyClass: "nvswitch"}}},
+		gpus: []host.GPU{{Index: 0, Fabric: false}},
+	}
+	if err := r.wakeError(base); !strings.Contains(err.Error(), "NVLink fabric") {
+		t.Errorf("legacy nvswitch snapshot on non-fabric GPU: %v", err)
+	}
+	// When the receiver has active fabric, do not add a misleading hint.
+	r.gpus[0].Fabric = true
+	if err := r.wakeError(base); err != base {
+		t.Errorf("fabric receiver should pass through error: %v", err)
+	}
+	// Unrelated errors or PCIe GPUs pass through unchanged.
+	r.gpus[0].Fabric = false
+	other := fmt.Errorf("POST /wake_up: 500: out of memory")
+	if err := r.wakeError(other); err != other {
+		t.Errorf("unrelated error should pass through: %v", err)
+	}
+	r.m.Hardware.Row.TopologyClass = "pcie"
+	if err := r.wakeError(base); err != base {
+		t.Errorf("pcie GPU should pass through: %v", err)
+	}
+}

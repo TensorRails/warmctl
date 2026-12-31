@@ -40,6 +40,9 @@ const (
 	// AnnotationBackend is how the process tree was dumped: criu, or dmtcp
 	// for a container without the privileges CRIU needs.
 	AnnotationBackend = "io.warmctl.backend"
+	// AnnotationImage is the digest of the image the engine ran in. A runtime
+	// image restores only the snapshots taken in its base.
+	AnnotationImage = "io.warmctl.image"
 )
 
 func platform(m manifest.Manifest) string {
@@ -53,13 +56,26 @@ func gpuName(m manifest.Manifest) string {
 	return m.Hardware.GPUs[0].Name
 }
 
+// imageDigest is the digest of the image m's engine ran in, or "".
+func imageDigest(m manifest.Manifest) string {
+	if _, d, ok := strings.Cut(m.Launch.Image, "@sha256:"); ok {
+		return "sha256:" + d
+	}
+	return ""
+}
+
 // PlatformTag is the tag a snapshot is pushed under next to the index: its
 // platform and driver, since a snapshot restores only on the same driver,
-// and its backend when that is not CRIU (CRIU's tags predate backends).
+// its backend when that is not CRIU (CRIU's tags predate backends), and the
+// first digits of its engine image's digest, so that snapshots for two
+// engine images stand side by side.
 func PlatformTag(m manifest.Manifest) string {
 	tag := platform(m) + "-" + m.Hardware.Driver
 	if b := m.Process.BackendName(); b != manifest.BackendCRIU {
 		tag += "-" + b
+	}
+	if d := strings.TrimPrefix(imageDigest(m), "sha256:"); len(d) >= 8 {
+		tag += "-" + d[:8]
 	}
 	return tag
 }
@@ -73,9 +89,24 @@ func entryBackend(e ocispec.Descriptor) string {
 	return manifest.BackendCRIU
 }
 
+// replaces says whether m takes the place of the index entry e: the same
+// platform, driver, backend and engine image. Entries from before
+// AnnotationImage are told apart by their vLLM.
+func replaces(m manifest.Manifest, e ocispec.Descriptor) bool {
+	a := e.Annotations
+	if a[AnnotationPlatform] != platform(m) || a[AnnotationDriver] != m.Hardware.Driver ||
+		entryBackend(e) != m.Process.BackendName() {
+		return false
+	}
+	if image := a[AnnotationImage]; image != "" {
+		return image == imageDigest(m)
+	}
+	return a[AnnotationVLLM] == m.Hardware.VLLM
+}
+
 // AddToIndex records the snapshot m, pushed as desc under tag, in the
-// repository's index, in place of an entry of the same platform, driver and
-// backend, and returns how many entries the index lists. Two pushes racing
+// repository's index, in place of an entry of the same platform, driver,
+// backend and engine image, and returns how many entries the index lists. Two pushes racing
 // on one repository may lose an entry; the last write wins.
 func AddToIndex(ctx context.Context, target oras.Target, desc ocispec.Descriptor, m manifest.Manifest,
 	tag string) (int, error) {
@@ -91,14 +122,21 @@ func AddToIndex(ctx context.Context, target oras.Target, desc ocispec.Descriptor
 			AnnotationSize: strconv.FormatInt(m.Bytes(), 10), ocispec.AnnotationCreated: m.CreatedAt.UTC().Format(time.RFC3339),
 			AnnotationBackend: m.Process.BackendName(),
 		}}
+	if d := imageDigest(m); d != "" {
+		entry.Annotations[AnnotationImage] = d
+	}
 	kept := []ocispec.Descriptor{entry}
 	for _, e := range idx.Manifests {
-		if e.Annotations[AnnotationPlatform] != platform(m) || e.Annotations[AnnotationDriver] != m.Hardware.Driver ||
-			entryBackend(e) != m.Process.BackendName() {
+		if !replaces(m, e) {
 			kept = append(kept, e)
 		}
 	}
+	// Entries from before AnnotationImage stay first: warmctl to
+	// v2.0.0-beta.24 takes the first that fits the GPUs, whatever its image.
 	sort.Slice(kept, func(i, j int) bool {
+		if a, b := kept[i].Annotations[AnnotationImage] == "", kept[j].Annotations[AnnotationImage] == ""; a != b {
+			return a
+		}
 		return kept[i].Annotations[ocispec.AnnotationRefName] < kept[j].Annotations[ocispec.AnnotationRefName]
 	})
 	idx.Manifests = kept
@@ -136,8 +174,8 @@ func readIndex(ctx context.Context, target oras.ReadOnlyTarget) (ocispec.Index, 
 
 // Choose returns the tag of the snapshot ref stands for: ref itself when it
 // names a snapshot, or, when it names an index, an entry whose manifest.json
-// check accepts (nil accepts any): CRIU's where the host takes both, else
-// the first. Otherwise the error lists every platform and why it does not
+// check accepts (nil accepts any): CRIU's where the host takes both, and of
+// those the newest. Otherwise the error lists every platform and why it does not
 // fit.
 func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check func(manifest.Manifest) error) (
 	string, error) {
@@ -157,7 +195,7 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 		return "", err
 	}
 	var why []string
-	chosen := ""
+	chosen, backend, created := "", "", ""
 	for _, e := range idx.Manifests {
 		tag := e.Annotations[ocispec.AnnotationRefName]
 		_, _, m, _, err := resolve(ctx, target, tag)
@@ -168,11 +206,11 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 			why = append(why, fmt.Sprintf("%s: %v", tag, err))
 			continue
 		}
-		if entryBackend(e) == manifest.BackendCRIU {
-			return tag, nil
-		}
-		if chosen == "" {
-			chosen = tag
+		// RFC 3339 in UTC sorts as text.
+		b, at := entryBackend(e), e.Annotations[ocispec.AnnotationCreated]
+		criu := b == manifest.BackendCRIU
+		if chosen == "" || (criu && backend != manifest.BackendCRIU) || (b == backend && at > created) {
+			chosen, backend, created = tag, b, at
 		}
 	}
 	if chosen != "" {

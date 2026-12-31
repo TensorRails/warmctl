@@ -1,12 +1,17 @@
 package oci
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
@@ -144,5 +149,83 @@ func TestPushRefusesEncoded(t *testing.T) {
 	if _, err := Push(context.Background(), memory.New(), dir, "x", Options{}); err == nil ||
 		!strings.Contains(err.Error(), "--compress") {
 		t.Fatalf("pushed an encoded directory: %v", err)
+	}
+}
+
+// Snapshots of one platform and driver for two engine images stand side by
+// side; pushing one again replaces only its own entry.
+func TestIndexByEngineImage(t *testing.T) {
+	ctx := context.Background()
+	reg := memory.New()
+	oldImage := "vllm/vllm-openai:old@sha256:" + strings.Repeat("a", 64)
+	newImage := "registry.warmctl.io/warmctl/vllm-openai:new@sha256:" + strings.Repeat("b", 64)
+	dirOld, old := platformSnapshot(t, "h100-80gb-sxm", "580.95.05")
+	old.Launch.Image, old.Hardware.VLLM, old.CreatedAt = oldImage, "0.30.1", time.Unix(1000, 0)
+	dirNew, fresh := platformSnapshot(t, "h100-80gb-sxm", "580.95.05")
+	fresh.Launch.Image, fresh.Hardware.VLLM, fresh.CreatedAt = newImage, "0.36.0", time.Unix(2000, 0)
+	for dir, m := range map[string]manifest.Manifest{dirOld: old, dirNew: fresh} {
+		if err := m.Write(filepath.Join(dir, "manifest.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	push := func(dir string, m manifest.Manifest, tag string) int {
+		desc, err := Push(ctx, reg, dir, tag, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := AddToIndex(ctx, reg, desc, m, tag)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// As warmctl before AnnotationImage left it: no image, the short tag.
+	legacy := "1xh100-80gb-sxm-580.95.05"
+	push(dirOld, old, legacy)
+	idx, err := readIndex(ctx, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(idx.Manifests[0].Annotations, AnnotationImage)
+	raw, _ := json.Marshal(idx)
+	d := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, raw)
+	if err := reg.Push(ctx, d, bytes.NewReader(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Tag(ctx, d, IndexTag); err != nil {
+		t.Fatal(err)
+	}
+
+	if tag := PlatformTag(fresh); tag != legacy+"-bbbbbbbb" {
+		t.Fatalf("tag %q", tag)
+	}
+	for range 2 {
+		if n := push(dirNew, fresh, PlatformTag(fresh)); n != 2 {
+			t.Fatalf("%d entries, want 2", n)
+		}
+	}
+	idx, err = readIndex(ctx, reg)
+	if err != nil || idx.Manifests[0].Annotations[ocispec.AnnotationRefName] != legacy {
+		t.Fatalf("the legacy entry is not first: %v %v", idx.Manifests, err)
+	}
+	only := func(image string) func(manifest.Manifest) error {
+		return func(m manifest.Manifest) error {
+			if m.Launch.Image != image {
+				return errors.New("another image")
+			}
+			return nil
+		}
+	}
+	for _, c := range []struct {
+		check func(manifest.Manifest) error
+		want  string
+	}{{only(oldImage), legacy}, {only(newImage), PlatformTag(fresh)}, {nil, PlatformTag(fresh)}} {
+		if tag, err := Choose(ctx, reg, IndexTag, c.check); err != nil || tag != c.want {
+			t.Fatalf("chose %q %v, want %q", tag, err, c.want)
+		}
+	}
+	// Baked again in the old image, it takes the legacy entry's place.
+	if n := push(dirOld, old, PlatformTag(old)); n != 2 {
+		t.Fatalf("%d entries, want 2", n)
 	}
 }
