@@ -37,7 +37,7 @@ Usage of up:
   -plain-http
     	talk to the registry over plain HTTP
   -progress string
-    	progress format: plain or jsonl (default "plain")
+    	progress format: auto (transfers drawn in place on a terminal, plain elsewhere), plain (lines only) or jsonl (default "auto")
   -run-dir string
     	in place: the agent's config, sockets and CRIU work (default "/run/warmctl")
   -scratch string

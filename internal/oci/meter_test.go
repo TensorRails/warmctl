@@ -3,17 +3,15 @@ package oci
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"oras.land/oras-go/v2/content/memory"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
@@ -58,32 +56,22 @@ func TestPullChecksBeforeDownload(t *testing.T) {
 }
 
 func TestMeter(t *testing.T) {
-	defer func(d time.Duration) { meterEvery = d }(meterEvery)
-	meterEvery = time.Millisecond
-	var mu sync.Mutex
-	var lines []string
-	o := Options{Log: func(format string, a ...any) {
-		mu.Lock()
-		lines = append(lines, fmt.Sprintf(format, a...))
-		mu.Unlock()
-	}}
 	got := &tally{}
 	got.add(1 << 30)
+	var status func() progress.Status
+	stopped := false
+	o := Options{Track: func(s func() progress.Status) func() {
+		status = s
+		return func() { stopped = true }
+	}}
 	stop := meter(o, "pulled", 4<<30, got)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		mu.Lock()
-		n := len(lines)
-		mu.Unlock()
-		if n > 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(time.Millisecond)
+	s := status()
+	if !strings.HasPrefix(s.Text, "pulled 1.0 of 4.0 GiB, ") || !strings.Contains(s.Text, "ETA ") ||
+		s.Done != 1<<30 || s.Total != 4<<30 {
+		t.Fatalf("status %+v", s)
 	}
-	stop()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(lines) == 0 || !strings.HasPrefix(lines[0], "pulled 1.0 of 4.0 GiB, ") || !strings.Contains(lines[0], "ETA ") {
-		t.Fatalf("lines %q", lines)
+	if stop(); !stopped {
+		t.Fatal("the task was not stopped")
 	}
+	meter(Options{}, "pulled", 4<<30, got)()
 }

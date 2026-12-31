@@ -6,40 +6,29 @@ import (
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
-// meterEvery is how often a transfer reports its progress.
-var meterEvery = 5 * time.Second
-
-// meter logs every meterEvery how much of total bytes t has counted, the
-// average rate and the time left, until the returned stop is called.
+// meter shows how much of total bytes t has counted, the average rate and
+// the time left, until the returned stop is called.
 func meter(o Options, verb string, total int64, t *tally) (stop func()) {
-	if o.Log == nil || total == 0 {
+	if total == 0 {
 		return func() {}
 	}
-	start, done := time.Now(), make(chan struct{})
-	go func() {
-		tick := time.NewTicker(meterEvery)
-		defer tick.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-				t.mu.Lock()
-				n := t.bytes
-				t.mu.Unlock()
-				rate := float64(n) / time.Since(start).Seconds()
-				left := "unknown"
-				if rate > 0 {
-					left = (time.Duration(float64(total-n)/rate) * time.Second).Round(time.Second).String()
-				}
-				o.logf("%s %.1f of %.1f GiB, %.0f MB/s, ETA %s", verb, gib(n), gib(total), rate/1e6, left)
-			}
+	start := time.Now()
+	return o.track(func() progress.Status {
+		t.mu.Lock()
+		n := t.bytes
+		t.mu.Unlock()
+		rate := float64(n) / max(time.Since(start).Seconds(), 1e-3)
+		left := "unknown"
+		if rate > 0 {
+			left = (time.Duration(float64(total-n)/rate) * time.Second).Round(time.Second).String()
 		}
-	}()
-	return func() { close(done) }
+		return progress.Status{Done: n, Total: total,
+			Text: fmt.Sprintf("%s %.1f of %.1f GiB, %.0f MB/s, ETA %s", verb, gib(n), gib(total), rate/1e6, left)}
+	})
 }
 
 func gib(n int64) float64 { return float64(n) / (1 << 30) }

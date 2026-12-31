@@ -87,8 +87,7 @@ func (b *bake) prepare(ctx context.Context) error {
 	if b.o.InPlace {
 		return b.placeInPlace()
 	}
-	b.p.Printf("pulling %s", b.launch.Profile.Image)
-	b.image, err = b.dk.EnsureImage(ctx, b.launch.Profile.Image, nil)
+	b.image, err = run.EnsureImage(ctx, b.dk, b.launch.Profile.Image, b.p)
 	return err
 }
 

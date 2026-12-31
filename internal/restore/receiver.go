@@ -14,6 +14,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/docker"
 	"github.com/TensorRails/warmctl/v2/internal/interpose"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/run"
 	"github.com/TensorRails/warmctl/v2/internal/snapshot"
 )
@@ -184,7 +185,13 @@ func (r *restore) launch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if r.c, err = run.Launch(ctx, r.dk, spec, filepath.Join(r.dir, "io"), r.m.Launch.Ranks); err != nil {
+	// While a pull is written to a slow disk, Docker syncs before it answers.
+	stop := r.p.Track(func() progress.Status {
+		return progress.Status{Text: "waiting for Docker to start the receiver"}
+	})
+	r.c, err = run.Launch(ctx, r.dk, spec, filepath.Join(r.dir, "io"), r.m.Launch.Ranks)
+	stop()
+	if err != nil {
 		return err
 	}
 	r.p.Printf("receiver %s started", r.c.Name)

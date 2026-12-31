@@ -1,3 +1,5 @@
+// Package run holds what snapshot and restore share: the engine image, the
+// run's container with its agent and engine, and the staging of files.
 package run
 
 import (

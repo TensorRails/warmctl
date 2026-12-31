@@ -13,8 +13,8 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
-	"github.com/TensorRails/warmctl/v2/internal/run"
 )
 
 const mirrorUsage = "usage: warmctl mirror NAME|oci://REPO[:TAG] DESTINATION | warmctl mirror --catalog DESTINATION\n" +
@@ -39,7 +39,9 @@ func runMirror(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err != nil {
 		return err
 	}
-	o := f.options(run.NewProgress(stdout, "plain"))
+	p := progress.New(stdout, progress.Auto)
+	defer p.Close()
+	o := f.options(p)
 	var choose func(manifest.Manifest) error
 	if !*all {
 		if _, err := host.Inventory(ctx); err != nil {

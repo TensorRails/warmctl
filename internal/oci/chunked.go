@@ -93,7 +93,7 @@ func (p *pusher) pushWhole(ctx context.Context, d ocispec.Descriptor, open func(
 		}
 		err = p.target.Push(ctx, d, r)
 		r.Close()
-		if err == nil || errors.Is(err, errdef.ErrAlreadyExists) || !retryable(err) {
+		if err == nil || ctx.Err() != nil || errors.Is(err, errdef.ErrAlreadyExists) || !retryable(err) {
 			return err
 		}
 		if failures++; failures > chunkRetries {

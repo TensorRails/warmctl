@@ -24,6 +24,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
 	"github.com/TensorRails/warmctl/v2/internal/run"
 	"github.com/TensorRails/warmctl/v2/internal/snapshot"
@@ -49,7 +50,8 @@ type common struct {
 func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.state, "state-dir", DefaultState, "state directory")
 	fs.StringVar(&c.dockerSock, "docker", docker.DefaultSocket, "Docker socket")
-	fs.StringVar(&c.progress, "progress", "plain", "progress format: plain or jsonl")
+	fs.StringVar(&c.progress, "progress", progress.Auto, "progress format: auto (transfers drawn in place on a "+
+		"terminal, plain elsewhere), plain (lines only) or jsonl")
 	fs.StringVar(&c.criu, "criu", "", "host CRIU binary to use instead of the image's")
 	fs.StringVar(&c.helper, "cuda-checkpoint", "", "host cuda-checkpoint to use instead of the image's")
 	fs.StringVar(&c.cudaBackend, "cuda-backend", "auto",
@@ -126,7 +128,11 @@ func runBuild(ctx context.Context, args []string, stdout, stderr io.Writer, vers
 	o.Set, o.ProfileDirs, o.StateDir, o.DockerSocket = sets, dirs, c.state, c.dockerSock
 	o.CRIU, o.CUDACheckpoint, o.NoVerify, o.Threads, o.Version = c.criu, c.helper, c.noVerify, c.threads, version
 	o.CPUTest, o.CUDABackend, o.DMTCP = c.cpuTest, c.cudaBackend, c.dmtcp
-	o.Progress = run.NewProgress(stdout, c.progress)
+	o.Progress = progress.New(stdout, c.progress)
+	defer o.Progress.Close()
+	if o.InPlace {
+		o.Progress.Lines() // the engine writes to this terminal too
+	}
 	m, err := snapshot.Run(ctx, o)
 	if err != nil {
 		o.Progress.Printf("snapshot failed: %v", err)
@@ -154,7 +160,8 @@ func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if snap == "" {
 		return errors.New("up needs a snapshot directory, a NAME[:TAG] or an oci:// reference")
 	}
-	o.Progress = run.NewProgress(stdout, c.progress)
+	o.Progress = progress.New(stdout, c.progress)
+	defer o.Progress.Close()
 	if o.TLSCert != "" || o.TLSKey != "" {
 		if o.TLS, err = gateway.LoadTLS(o.TLSCert, o.TLSKey); err != nil {
 			return err
@@ -319,6 +326,7 @@ func chooseMode(ctx context.Context, fs *flag.FlagSet, o *restore.Options, mode,
 		return nil, err
 	}
 	o.InPlace = true
+	o.Progress.Lines() // the engine writes to this terminal too
 	o.Progress.Printf("%s", reason)
 	listenSet := false
 	fs.Visit(func(f *flag.Flag) { listenSet = listenSet || f.Name == "listen" })

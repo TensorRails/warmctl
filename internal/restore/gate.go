@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/gateway"
-	"github.com/TensorRails/warmctl/v2/internal/run"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 )
 
 // Gate is a pod restore's gateway, open before the snapshot is pulled so
@@ -23,7 +23,7 @@ type Gate struct {
 
 // OpenGate listens on listen, with TLS from the first probe when t is set,
 // and will forward to the agent's inference socket under runDir.
-func OpenGate(listen string, t *gateway.TLS, runDir string, p *run.Progress) (*Gate, error) {
+func OpenGate(listen string, t *gateway.TLS, runDir string, p *progress.Log) (*Gate, error) {
 	if err := checkListen(listen); err != nil {
 		return nil, err
 	}

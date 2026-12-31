@@ -192,8 +192,10 @@ type Image struct {
 }
 
 // EnsureImage makes ref (name@sha256:...) present, pulling it when missing,
-// and returns the local image. A tag without a digest is refused.
-func (c *Client) EnsureImage(ctx context.Context, ref string, progress io.Writer) (Image, error) {
+// and returns the local image. A tag without a digest is refused. observe,
+// when set, hears of the pull: a zero event before it is asked for, then the
+// daemon's.
+func (c *Client) EnsureImage(ctx context.Context, ref string, observe func(PullEvent)) (Image, error) {
 	if strings.HasPrefix(ref, "sha256:") {
 		return c.inspectImage(ctx, ref)
 	}
@@ -203,7 +205,7 @@ func (c *Client) EnsureImage(ctx context.Context, ref string, progress io.Writer
 	}
 	img, err := c.inspectImage(ctx, ref)
 	if IsNotFound(err) {
-		if err := c.pull(ctx, name, digest, progress); err != nil {
+		if err := c.pull(ctx, name, digest, observe); err != nil {
 			return Image{}, err
 		}
 		img, err = c.inspectImage(ctx, ref)
@@ -230,7 +232,11 @@ func (c *Client) inspectImage(ctx context.Context, ref string) (Image, error) {
 	return img, err
 }
 
-func (c *Client) pull(ctx context.Context, name, digest string, progress io.Writer) error {
+func (c *Client) pull(ctx context.Context, name, digest string, observe func(PullEvent)) error {
+	if observe == nil {
+		observe = func(PullEvent) {}
+	}
+	observe(PullEvent{})
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		name = name[:i]
 	}
@@ -246,11 +252,7 @@ func (c *Client) pull(ctx context.Context, name, digest string, progress io.Writ
 	}
 	dec := json.NewDecoder(resp.Body)
 	for {
-		var event struct {
-			Status string `json:"status"`
-			ID     string `json:"id"`
-			Error  string `json:"error"`
-		}
+		var event PullEvent
 		if err := dec.Decode(&event); errors.Is(err, io.EOF) {
 			return nil
 		} else if err != nil {
@@ -259,9 +261,7 @@ func (c *Client) pull(ctx context.Context, name, digest string, progress io.Writ
 		if event.Error != "" {
 			return fmt.Errorf("docker: pull %s: %s", name, event.Error)
 		}
-		if progress != nil && event.ID == "" {
-			fmt.Fprintln(progress, event.Status)
-		}
+		observe(event)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/profile"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/rocm"
 	"github.com/TensorRails/warmctl/v2/internal/run"
 	"github.com/TensorRails/warmctl/v2/internal/vllm"
@@ -51,7 +52,7 @@ type Options struct {
 	// end-to-end test on a CPU host with a stand-in engine.
 	CPUTest  bool
 	Version  string
-	Progress *run.Progress
+	Progress *progress.Log
 	// InPlace bakes in this container, without Docker: the engine runs as a
 	// child of the agent, itself a child of this process, and sees real
 	// paths (docs/dmtcp.md).
@@ -69,7 +70,7 @@ type Options struct {
 
 type bake struct {
 	o      Options
-	p      *run.Progress
+	p      *progress.Log
 	loader profile.Loader
 	table  profile.HardwareTable
 	launch profile.Launch
@@ -381,7 +382,7 @@ func (b *bake) cleanup() {
 
 // quitLeft ends the DMTCP coordinator an in-place agent left running, and
 // the engine connected to it.
-func quitLeft(tools dmtcp.Tools, p *run.Progress) {
+func quitLeft(tools dmtcp.Tools, p *progress.Log) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := tools.QuitLeft(ctx); err != nil {

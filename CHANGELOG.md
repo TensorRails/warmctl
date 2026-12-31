@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl up` and `build` show the engine image being pulled: downloaded,
+  then unpacked. On a slow disk that takes minutes, in which `up` said
+  nothing. Syncing a pulled snapshot to disk, staging one from network
+  storage and waiting for Docker to start the receiver show too.
+- On a terminal, `up`, `build`, `pull`, `push` and `mirror` draw transfers in
+  place at the bottom of the screen. Anywhere else, such as a pipe or a pod's
+  log, they stay plain lines, now fewer: every 5 seconds for the first 30,
+  then every 30, and at once when a new stage begins. `--progress auto` is the new
+  default of `up` and `build`; `--progress plain` always writes lines.
+
 ## v2.0.0-beta.21 — 2026-12-31
 
 - `warmctl doctor` checks the in-place mode where there is no Docker socket,

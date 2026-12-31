@@ -12,7 +12,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/profile"
-	"github.com/TensorRails/warmctl/v2/internal/run"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/vllm"
 )
 
@@ -222,7 +222,7 @@ func TestArrival(t *testing.T) {
 		{Path: "weights/rank-000/part-00000.bin", Role: manifest.RoleWeights},
 		{Path: "weights/rank-000/table-emb.bin", Role: manifest.RoleHostTable},
 	}}}
-	r := &restore{o: Options{Arrival: a, Snapshot: "/snap"}, p: run.NewProgress(io.Discard, "plain")}
+	r := &restore{o: Options{Arrival: a, Snapshot: "/snap"}, p: progress.New(io.Discard, "plain")}
 	ctx := context.Background()
 	if err := r.read(ctx); err != nil || r.m.ID != "s" || r.snapshot != "/snap" {
 		t.Fatalf("read %v: %+v", err, r.m)

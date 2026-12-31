@@ -207,6 +207,13 @@ Deployment on `vllm:num_requests_waiting` scraped from the pods' `/metrics`
 start; GPU node provisioning, if the cluster has to add a node, does not
 shrink.
 
+### Logs
+
+In a pod `warmctl up` writes plain lines, never escape codes, with or without
+`tty: true`: a transfer gets a line every 5 seconds for its first 30, then
+every 30. `--progress jsonl` writes each event as a JSON object instead; the
+engine's own log goes to stderr either way.
+
 ## Node preparation
 
 [deploy/kubernetes/node-prep.yaml](../deploy/kubernetes/node-prep.yaml), a
