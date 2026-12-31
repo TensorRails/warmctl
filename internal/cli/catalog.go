@@ -22,8 +22,8 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/config"
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
-	"github.com/TensorRails/warmctl/v2/internal/run"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
@@ -63,7 +63,7 @@ func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	} else if len(pos) > 1 {
 		return errors.New("usage: warmctl catalog [REGISTRY/NAMESPACE] [--all] [--json] [--publish FILE]")
 	}
-	o := f.options(run.NewProgress(stderr, "plain"))
+	o := f.options(progress.New(stderr, "plain"))
 	repo, _, err := oci.Repository(oci.Scheme+ns+"/"+oci.CatalogRepository, o)
 	if err != nil {
 		return err

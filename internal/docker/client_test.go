@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -109,9 +108,13 @@ func TestLifecycle(t *testing.T) {
 	if _, err := c.EnsureImage(ctx, "vllm/vllm-openai:tag", nil); err == nil {
 		t.Fatal("unpinned image accepted")
 	}
-	img, err := c.EnsureImage(ctx, "vllm/vllm-openai:cu134@sha256:abc", io.Discard)
+	var heard []string
+	img, err := c.EnsureImage(ctx, "vllm/vllm-openai:cu134@sha256:abc", func(e PullEvent) { heard = append(heard, e.Status) })
 	if err != nil || img.ID != "sha256:img" || !f.pulled {
 		t.Fatalf("ensure: %+v %v", img, err)
+	}
+	if strings.Join(heard, ",") != ",Pulling,Done" {
+		t.Fatalf("observed %q", heard)
 	}
 	spec := Spec{Name: "warmctl-x", Image: img.ID, Entrypoint: []string{"/work/warmctl", "agent"}, Memory: 1 << 30, CPUs: 2, PIDs: 64, SHM: 1 << 20}
 	id, err := c.Create(ctx, spec)

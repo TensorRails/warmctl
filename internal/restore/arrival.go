@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/docker"
+	"github.com/TensorRails/warmctl/v2/internal/run"
 )
 
 type imagePull struct {
@@ -26,7 +27,7 @@ func (r *restore) launching(ctx context.Context) error {
 	if !r.o.InPlace {
 		r.pulling = make(chan imagePull, 1)
 		go func() {
-			img, err := r.dk.EnsureImage(ctx, r.m.Launch.Image, nil)
+			img, err := run.EnsureImage(ctx, r.dk, r.m.Launch.Image, r.p)
 			r.pulling <- imagePull{img, err}
 		}()
 	}
@@ -107,7 +108,7 @@ func (r *restore) manifestPath() string {
 // one now.
 func (r *restore) ensureImage(ctx context.Context) (docker.Image, error) {
 	if r.pulling == nil {
-		return r.dk.EnsureImage(ctx, r.m.Launch.Image, nil)
+		return run.EnsureImage(ctx, r.dk, r.m.Launch.Image, r.p)
 	}
 	select {
 	case p := <-r.pulling:

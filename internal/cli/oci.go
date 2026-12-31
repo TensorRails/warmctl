@@ -19,8 +19,8 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/docker"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
-	"github.com/TensorRails/warmctl/v2/internal/run"
 	"github.com/TensorRails/warmctl/v2/internal/snapshot"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
@@ -35,8 +35,8 @@ func (f *ociFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&f.concurrency, "concurrency", 0, "blobs transferred at once (0: 64)")
 }
 
-func (f *ociFlags) options(p *run.Progress) oci.Options {
-	return oci.Options{PlainHTTP: f.plainHTTP, Concurrency: f.concurrency, Log: p.Printf}
+func (f *ociFlags) options(p *progress.Log) oci.Options {
+	return oci.Options{PlainHTTP: f.plainHTTP, Concurrency: f.concurrency, Log: p.Printf, Track: p.Track}
 }
 
 // positionals splits leading and trailing positional arguments from flags.
@@ -78,7 +78,8 @@ func runPush(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil || pieceSize <= 0 {
 		return fmt.Errorf("--piece-size: %q is not a positive size", *piece)
 	}
-	p := run.NewProgress(stdout, "plain")
+	p := progress.New(stdout, progress.Auto)
+	defer p.Close()
 	o := f.options(p)
 	o.ChunkSize, o.PieceSize = size, pieceSize
 	repo, tag, err := oci.Open(ctx, reference(pos[1], cfg), o)
@@ -184,7 +185,9 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		return restore.Fits(ctx, m.Hardware)
 	}
-	po := f.options(run.NewProgress(stdout, "plain"))
+	p := progress.New(stdout, progress.Auto)
+	defer p.Close()
+	po := f.options(p)
 	dir, err := pullSnapshot(ctx, reference(pos[0], cfg), *output, *state, po, fits, cfg)
 	if err == nil {
 		fmt.Fprintln(stdout, dir)
@@ -333,7 +336,7 @@ func runImages(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		return err
 	}
 	if len(pos) == 1 && oci.IsRef(pos[0]) {
-		repo, _, err := oci.Repository(pos[0], f.options(run.NewProgress(stderr, "plain")))
+		repo, _, err := oci.Repository(pos[0], f.options(progress.New(stderr, "plain")))
 		if err != nil {
 			return err
 		}

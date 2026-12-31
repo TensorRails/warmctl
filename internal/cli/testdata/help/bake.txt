@@ -41,7 +41,7 @@ Usage of build:
   -profile-dir value
     	extra directory of profile YAML files (repeatable)
   -progress string
-    	progress format: plain or jsonl (default "plain")
+    	progress format: auto (transfers drawn in place on a terminal, plain elsewhere), plain (lines only) or jsonl (default "auto")
   -ready-timeout duration
     	how long the engine may take to load (default 1h30m0s)
   -scratch string

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/accel"
@@ -21,6 +22,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/run"
 )
 
@@ -63,7 +65,7 @@ type Options struct {
 	// starts on the files it reads first and waits for the weights before
 	// the engine wakes, not for the pull to end.
 	Arrival  Arrival
-	Progress *run.Progress
+	Progress *progress.Log
 	// TLSCert and TLSKey are --tls-cert and --tls-key; TLS is the pair
 	// loaded from them, nil for plain HTTP.
 	TLSCert string
@@ -84,7 +86,7 @@ type Arrival interface {
 
 type restore struct {
 	o        Options
-	p        *run.Progress
+	p        *progress.Log
 	m        manifest.Manifest
 	snapshot string
 	gpus     []host.GPU
@@ -218,8 +220,10 @@ func (r *restore) stage(ctx context.Context) error {
 	a := oci.NewArrivals()
 	a.Begin(dst, r.m, raw)
 	src, start := r.snapshot, time.Now()
+	arrived, stop := r.trackStage(a.Arrived)
 	go func() {
-		n, err := Stage(ctx, src, dst, r.m, a.Arrived)
+		n, err := Stage(ctx, src, dst, r.m, arrived)
+		stop()
 		if err != nil {
 			err = fmt.Errorf("copy to %s: %w", dst, err)
 		} else {
@@ -237,6 +241,25 @@ func (r *restore) stage(ctx context.Context) error {
 	r.p.Printf("snapshot staged in %s while it restores", dst)
 	r.o.Arrival, r.snapshot = a, dst
 	return nil
+}
+
+// trackStage shows how much is staged until stop is called: arrived counts a
+// file and passes it on to next.
+func (r *restore) trackStage(next func(path string)) (arrived func(path string), stop func()) {
+	sizes := map[string]int64{}
+	for _, f := range r.m.Files {
+		sizes[f.Path] = f.Size
+	}
+	var copied atomic.Int64
+	total := r.m.Bytes()
+	stop = r.p.Track(func() progress.Status {
+		n := copied.Load()
+		return progress.Status{Done: n, Total: total, Text: fmt.Sprintf("staged %s of %s", gib(n), gib(total))}
+	})
+	return func(path string) {
+		copied.Add(sizes[path])
+		next(path)
+	}, stop
 }
 
 // roomToStage says whether dst's file system holds the decoded snapshot,

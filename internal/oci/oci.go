@@ -32,6 +32,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/retry"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
@@ -64,6 +65,15 @@ type Options struct {
 	// file by file, so that a restore can start before the pull ends.
 	Arrivals *Arrivals
 	Log      func(format string, args ...any)
+	// Track, when set, shows a transfer until stop is called.
+	Track func(status func() progress.Status) (stop func())
+}
+
+func (o Options) track(status func() progress.Status) (stop func()) {
+	if o.Track == nil {
+		return func() {}
+	}
+	return o.Track(status)
 }
 
 func (o Options) logf(format string, args ...any) {
@@ -333,7 +343,12 @@ func download(ctx context.Context, target oras.Target, s store.Store, files []fi
 		return err
 	}
 	start := time.Now()
-	if err := dl.commit(); err != nil {
+	stop = o.track(func() progress.Status {
+		return progress.Status{Text: fmt.Sprintf("syncing %.1f GiB to disk", gib(got.bytes))}
+	})
+	err = dl.commit()
+	stop()
+	if err != nil {
 		return err
 	}
 	o.logf("synced %.2f GiB to disk in %.1fs", gib(got.bytes), time.Since(start).Seconds())
