@@ -18,6 +18,9 @@ GPU clouds such as RunPod Pods rent a Docker container rather than a machine
 NVIDIA's `cuda-checkpoint` works in such a container. Together they take the place of CRIU, and nothing
 else in warmctl changes: weights export and reload, fingerprints, canary, trees, OCI distribution.
 
+`warmctl doctor` in the pod checks what this mode needs. It does so by itself where there is no Docker
+socket, and with `--in-place` elsewhere. It only reads, so it can run before or during a run.
+
 ```bash
 # In a pod running the warmctl runtime image:
 warmctl build --in-place --profile qwen3-8b-a40-tp1 --model-dir /nv/models/qwen3-8b --output /snap/q8 --compress

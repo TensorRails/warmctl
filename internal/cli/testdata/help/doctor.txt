@@ -4,6 +4,8 @@ exit 1
 Usage of doctor:
   -docker string
     	Docker socket (default "/var/run/docker.sock")
+  -in-place
+    	check what build --in-place and up --mode in-place need in this container, not Docker (the default without a Docker socket)
   -profile-dir value
     	extra directory of profile YAML files and a hardware.yaml (repeatable)
 error: flag: help requested

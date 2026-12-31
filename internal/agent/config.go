@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/criu"
@@ -296,4 +299,22 @@ type (
 var Steps = map[string][]string{
 	ModeSnapshot: {"ipc", "cuda", "freeze", "dump", "fs", "finish"},
 	ModeRestore:  {"install-fs", "criu", "thaw", "cuda", "ipc"},
+}
+
+// Tool resolves a bare tool name through PATH and then the sbin
+// directories images keep CRIU and cuda-checkpoint in (vLLM's image:
+// /usr/local/sbin), which a container's PATH may lack.
+func Tool(name string) string {
+	if name == "" || strings.Contains(name, "/") {
+		return name
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, dir := range []string{"/usr/local/sbin", "/usr/sbin", "/sbin"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Mode()&0o111 != 0 {
+			return filepath.Join(dir, name)
+		}
+	}
+	return name
 }
