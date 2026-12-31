@@ -11,6 +11,8 @@ vllm:
   max-num-batched-tokens: 8192
   kv-cache-memory-bytes: 51539607552
   enable-chunked-prefill: true
+  # the chat format is the tokenizer code of the pinned revision, not a template
+  trust-remote-code: true
   limit-mm-per-prompt: {image: 0, video: 0}
 graphs:
   mode: FULL_AND_PIECEWISE
