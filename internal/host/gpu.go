@@ -23,6 +23,10 @@ type GPU struct {
 	PCIBusID  string `json:"pci_bus_id"`
 	MemoryMiB int64  `json:"memory_mib"`
 	Driver    string `json:"driver"`
+	// Fabric is true when NVML reports an active NVLink fabric on this GPU
+	// (NVML_GPU_FABRIC_STATE_COMPLETED with status OK, e.g. an HGX host
+	// running nvidia-fabricmanager).
+	Fabric bool `json:"fabric,omitempty"`
 	// Vendor is VendorAMD for a GPU of the KFD topology, empty for NVIDIA's.
 	// Arch (gfx950), KFDGPUID (the kernel's gpu_id) and RenderNode
 	// (/dev/dri/renderD128) are an AMD GPU's.

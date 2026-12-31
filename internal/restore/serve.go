@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/accel"
@@ -86,7 +87,7 @@ func (r *restore) wake(ctx context.Context) error {
 		return err
 	}
 	if err := e.WakeUp(ctx, "weights"); err != nil {
-		return err
+		return r.wakeError(err)
 	}
 	threads := r.o.Threads
 	if threads == 0 {
@@ -107,12 +108,30 @@ func (r *restore) wake(ctx context.Context) error {
 		r.p.Printf("prefetch: %s", r.pf)
 	}
 	if err := e.WakeUp(ctx, "kv_cache"); err != nil {
-		return err
+		return r.wakeError(err)
 	}
 	if asleep, err := e.Sleeping(ctx); err != nil || asleep {
 		return fmt.Errorf("engine still asleep after wake (%t, %v)", asleep, err)
 	}
 	return e.Health(ctx)
+}
+
+// wakeError adds a fabric hint when an older snapshot (predating
+// Hardware.Fabric) fails on wake_up with "operation not supported" on an
+// NVSwitch-class GPU that has no active NVLink fabric (dmesg: "Fabric vaspace
+// object not available").
+func (r *restore) wakeError(err error) error {
+	if r.m.Hardware.Fabric || r.m.Hardware.Row.TopologyClass != "nvswitch" ||
+		!strings.Contains(err.Error(), "operation not supported") {
+		return err
+	}
+	for _, g := range r.gpus {
+		if !g.Fabric {
+			return fmt.Errorf("%w (GPU %d has no active NVLink fabric; if this snapshot was built on an NVSwitch "+
+				"host with nvidia-fabricmanager, rebuild it on a host without NVLink fabric)", err, g.Index)
+		}
+	}
+	return err
 }
 
 // verify runs the canary under the snapshot's policy (or the operator's).

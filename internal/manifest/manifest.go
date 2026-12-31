@@ -95,6 +95,11 @@ type Hardware struct {
 	// or the image's forward-compatible one. Empty in snapshots older than
 	// the field and in those moved with the cuda-checkpoint program.
 	CUDA string `json:"cuda,omitempty"`
+	// Fabric is true when the donor GPUs had an active NVLink fabric
+	// (nvidia-fabricmanager). A snapshot built with an active fabric fails
+	// on a host without one (Fabric vaspace object not available on wake);
+	// a snapshot built without it restores on both.
+	Fabric bool `json:"fabric,omitempty"`
 	// DriverPortable: built with the driver's version check off, so the
 	// snapshot restores under any release of the same driver branch.
 	// DriverFiles are the host driver libraries the dump maps, kept under

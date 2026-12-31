@@ -495,7 +495,28 @@ func Compatible(h manifest.Hardware, gpus []host.GPU, topology string, flags []s
 	if missing := host.MissingFlags(h.CPUFlags, flags); len(missing) > 0 {
 		return fmt.Errorf("this CPU lacks %v that the donor's had", missing)
 	}
+	if err := fabricCompatible(h, gpus); err != nil {
+		return err
+	}
 	return movable(h, gpus)
+}
+
+// fabricCompatible refuses a snapshot built on an active NVLink fabric
+// (nvidia-fabricmanager) when the receiver has no active fabric: CUDA
+// restores the process's fabric memory handles, then cuMemMap / wake_up
+// fails with "operation not supported" (dmesg: "Fabric vaspace object not
+// available"). A non-fabric snapshot restores on both.
+func fabricCompatible(h manifest.Hardware, gpus []host.GPU) error {
+	if !h.Fabric {
+		return nil
+	}
+	for _, g := range gpus {
+		if !g.Fabric {
+			return fmt.Errorf("GPU %d has no active NVLink fabric (nvidia-fabricmanager), which the donor host had: "+
+				"restore on a fabric-enabled host, or rebuild the snapshot without NVLink fabric", g.Index)
+		}
+	}
+	return nil
 }
 
 func (r *restore) diagnose() {

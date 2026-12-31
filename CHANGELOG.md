@@ -8,6 +8,11 @@
   (`1xh100-80gb-sxm-580.196.07-1f5fbcbf`). In the runtime image `up NAME` takes the
   snapshot built in that image's base, through Docker the newest one. Runtime images
   up to v2.0.0-beta.24 take the first that fits the GPUs, which stays the older one.
+- A snapshot built where the GPUs had an active NVLink fabric (HGX hosts with
+  nvidia-fabricmanager) does not restore on a host without one, such as a
+  single-GPU cloud VM: `wake_up` failed with "operation not supported". The
+  manifest records the fabric now, `build` warns, `up` and `pull` refuse before
+  the download, and the failure of an older snapshot says why.
 - The runtime image's `latest` moves to vLLM v0.36.0. It restores the catalog's
   snapshots built on that vLLM; models that have only older ones, among them
   gpt-oss-120b, need `runtime:v2.0.0-beta.23`, which the Kubernetes examples now pin.
