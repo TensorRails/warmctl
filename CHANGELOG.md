@@ -8,6 +8,9 @@
   and an imported multicast object is no longer exported.
 - DMTCP is v5.0.0-warmctl.3: `fork()` no longer hangs when the application's
   `pthread_atfork` handlers wait for other threads.
+- A multi-GPU CRIU snapshot built with `--output` on another file system than
+  `--state-dir` restores. Its cuInterpose libraries lost their read-only mode in
+  the copy and CRIU refused them ("has bad mode").
 - CRIU snapshots carry their own cuInterpose and restore as before. A DMTCP
   snapshot needs the runtime image it was built in: bake it again, or restore it
   in that image.
