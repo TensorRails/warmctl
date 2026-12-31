@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -14,15 +15,28 @@ const nvmlLibrary = "libnvidia-ml.so.1"
 
 // From nvml.h.
 const (
-	nvmlSuccess          = 0
-	nvmlNotSupported     = 3
-	nvmlInsufficientSize = 7
-	p2pCapsNVLink        = 2
-	p2pStatusOK          = 0
-	uuidSize             = 96 // NVML_DEVICE_UUID_V2_BUFFER_SIZE
-	nameSize             = 96 // NVML_DEVICE_NAME_V2_BUFFER_SIZE
-	driverSize           = 80 // NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE
+	nvmlSuccess                 = 0
+	nvmlNotSupported            = 3
+	nvmlInsufficientSize        = 7
+	p2pCapsNVLink               = 2
+	p2pStatusOK                 = 0
+	uuidSize                    = 96 // NVML_DEVICE_UUID_V2_BUFFER_SIZE
+	nameSize                    = 96 // NVML_DEVICE_NAME_V2_BUFFER_SIZE
+	driverSize                  = 80 // NVML_SYSTEM_DRIVER_VERSION_BUFFER_SIZE
+	nvmlGPUFabricStateCompleted = 3  // NVML_GPU_FABRIC_STATE_COMPLETED
+	nvmlGPUFabricInfoV2         = uint32(unsafe.Sizeof(gpuFabricInfoV2{})) | (2 << 24)
 )
+
+// gpuFabricInfoV2 is nvmlGpuFabricInfo_v2_t from nvml.h.
+type gpuFabricInfoV2 struct {
+	version    uint32
+	_          [16]byte // clusterUuid
+	status     uint32
+	_          uint32 // cliqueId
+	state      uint8
+	_          [3]byte
+	healthMask uint32
+}
 
 // pciInfo is nvmlPciInfo_t: the legacy bus ID, domain, bus, device, device
 // and subsystem IDs, then the bus ID warmctl reads.
@@ -66,6 +80,7 @@ var nvml struct {
 	processes     func(uintptr, *uint32, *processInfo) uint32
 	p2p           func(uintptr, uintptr, uint32, *uint32) uint32
 	ancestor      func(uintptr, uintptr, *uint32) uint32
+	fabric        func(uintptr, *gpuFabricInfoV2) uint32
 }
 
 func loadNVML() error {
@@ -92,6 +107,10 @@ func loadNVML() error {
 				return
 			}
 			purego.RegisterFunc(f.fn, sym)
+		}
+		// Optional: older drivers predate nvmlDeviceGetGpuFabricInfoV.
+		if sym, err := purego.Dlsym(lib, "nvmlDeviceGetGpuFabricInfoV"); err == nil {
+			purego.RegisterFunc(&nvml.fabric, sym)
 		}
 	})
 	return nvml.err
@@ -153,8 +172,16 @@ func (s *nvmlSession) GPU(i int) (GPU, error) {
 		nvmlError(fmt.Sprintf("GPU %d name", i), nvml.name(d, &name[0], nameSize)),
 		nvmlError(fmt.Sprintf("GPU %d PCI info", i), nvml.pci(d, &pci)),
 		nvmlError(fmt.Sprintf("GPU %d memory", i), nvml.memory(d, &mem)))
+	var fabric bool
+	if nvml.fabric != nil {
+		info := gpuFabricInfoV2{version: nvmlGPUFabricInfoV2}
+		if nvml.fabric(d, &info) == nvmlSuccess &&
+			info.state == nvmlGPUFabricStateCompleted && info.status == nvmlSuccess {
+			fabric = true
+		}
+	}
 	return GPU{UUID: cString(uuid), Name: cString(name), PCIBusID: cString(pci.busID[:]),
-		MemoryMiB: int64(mem.total >> 20)}, err
+		MemoryMiB: int64(mem.total >> 20), Fabric: fabric}, err
 }
 
 // Processes asks for the list with no room for it: NVML answers with the
