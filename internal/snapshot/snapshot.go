@@ -31,7 +31,9 @@ import (
 
 // Options of one bake.
 type Options struct {
-	Profile        string
+	// Profile is loaded, with the overrides of the command line applied.
+	Profile profile.Profile
+	// ProfileDirs may hold a hardware.yaml.
 	ProfileDirs    []string
 	ModelDir       string
 	GPUs           string
@@ -46,7 +48,6 @@ type Options struct {
 	// Cuinterpose is a cuInterpose build directory, for profiles whose ipc
 	// is not native; default: cuinterpose/ next to this executable.
 	Cuinterpose string
-	Set         []string
 	NoVerify    bool
 	// Among are the GPU indices to choose from without GPUs: those a device
 	// plugin gave a pod that sees them all. Empty: all.
@@ -172,15 +173,7 @@ func (b *bake) resolve(context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, err := b.loader.Load(b.o.Profile)
-	if err != nil {
-		return err
-	}
-	for _, s := range b.o.Set {
-		if err := p.Set(s); err != nil {
-			return err
-		}
-	}
+	p := b.o.Profile
 	if b.o.NoVerify {
 		p.Canary.Mode = "warn"
 	}
@@ -216,7 +209,7 @@ func (b *bake) preflight(ctx context.Context) error {
 	if b.row, err = Hardware(b.table, b.gpus, b.launch.Profile.Parallel.Ranks()); err != nil {
 		return err
 	}
-	if !b.launch.Profile.Supports(b.row) {
+	if len(b.launch.Profile.Hardware) > 0 && !b.launch.Profile.Supports(b.row) {
 		b.p.Printf("warning: profile %s does not list %s; running anyway", b.launch.Profile.ID, b.row.ID)
 	}
 	if b.vendor == accel.AMD {

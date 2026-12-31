@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **`warmctl build MODEL_DIR` needs no profile.** vLLM takes the context length
+  and the dtype from the model and gives the KV cache the memory the weights
+  leave. Flags of `vllm serve` go after `--`, with a profile too:
+  `warmctl build /models/my-llama -- --tensor-parallel-size 4`. Flags a snapshot
+  cannot take, such as `--port` or `--api-key`, are refused with the reason.
+- `build --print-profile` prints the profile as YAML, to edit and keep in git.
+- A profile may be the argument: `warmctl build qwen3-8b-h100-tp1 --model-dir
+  DIR`; `--profile` works as before. `--output` is optional, by default
+  `<state>/snapshots/<profile id>`, and `build` ends with the `warmctl up` command
+  that serves the snapshot.
+- For a name that is no profile `build` lists those of the model for this host's
+  GPU, and without `--model-dir` it gives the `hf download` command.
+- `build` takes `--mode auto|host|in-place` as `up` does. In the warmctl runtime
+  image it runs in place without `--in-place`.
+- `build` through Docker refuses a model directory whose files link outside it,
+  as in the Hugging Face cache: the container could not open them.
 - `warmctl gc` no longer removes the blobs of a snapshot whose path has a
   space in it, and `warmctl images` lists such a snapshot.
 - `warmctl build` without `--gpus` takes the first free GPUs of a model the
