@@ -44,7 +44,9 @@ choice is recorded in the manifest and the restore follows it.
 CUDA headers from Docker Hub). `make release` puts the four files next to the
 binary under `cuinterpose/`. A bake copies them into the snapshot's adapter
 tree, so a restore runs the exact libraries the dumped processes have loaded
-and the coordinator that wrote their state.
+and the coordinator that wrote their state. The pinned v0.4.1 speaks protocol 2
+and earlier warmctl releases (to v2.0.0-beta.23) protocol 1, so libraries and
+coordinator always come from the same build.
 
 ## Steps
 
@@ -101,6 +103,39 @@ same engine without CUDA graphs, and with graphs but without the registration,
 runs and restores. `profiles/_defaults.yaml` sets `NCCL_GRAPH_REGISTER=0`;
 the registration only matters for large buffers, and the collectives in a
 decode step are small. The 580 user-mode driver does not show the hang.
+
+cuInterpose v0.3.0 stopped NCCL from registering converted `cudaMalloc`
+memory (ai-dynamo/snapshot#673), which fixed a similar deadlock in the same
+model. Whether that is this hang has not been tested, so the setting stays.
+
+## Restoring on other GPUs of an NVSwitch host
+
+It depends on the engine's `libcuda`. With 595.58 (CUDA 13.2), a snapshot of
+four of a host's eight B200 restores on its own GPUs only. On others the
+restore stops at `RestoreUnicast` with `CUDA_ERROR_INVALID_DEVICE`
+(ai-dynamo/snapshot#1593); with warmctl's default settings, which leave no
+shared memory, the restore gets through and the first request fails with an MMU
+fault (Xid 31). libcuda 615 (CUDA 13.4) and 620 (CUDA 13.5) do not have the bug.
+NVIDIA describes a cause in NVIDIA/cuda-checkpoint#48: after a restore on other
+GPUs CUDA went on using the PCI addresses of the old ones.
+
+The kernel driver may stay on 580: the forward-compatible libcuda in the image
+decides. The snapshot has to be built with it. On a 595+ host warmctl runs
+multi-GPU engines on the host's `libcuda`, so a 595 host is likely to have the
+bug whatever the image; not tested.
+
+Checked on 8×B200, driver 580.196.07, Qwen3-0.6B at TP4, 32 of 32 answers
+correct wherever it restored:
+
+| Snapshot | libcuda 595.58 | 615 | 620.70 |
+|---|---|---|---|
+| Shared memory, GPUs 0-3 to 4-7 | fails | restores | restores |
+| Shared memory, 0-3 to 2-5 | fails | not run | restores |
+| Multicast, 4-7 to 0-3 | fails | not run | restores |
+| Default settings, 0-3 to 4-7 | fails | restores (beta.23) | restores |
+| Shared memory through DMTCP, 4-7 to 0-3 | fails | not run | restores |
+
+On PCIe GPUs (RTX PRO 6000) the same move passed with libcuda 615.
 
 ## Cost
 

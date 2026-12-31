@@ -11,10 +11,10 @@ E2E_POD_IMAGE ?= warmctl-e2e-pod:local
 AMD_E2E_IMAGE ?= warmctl-amd-e2e:local
 POD_IMAGE ?= warmctl-pod:$(VERSION)
 SUDO ?= $(shell [ "$$(id -u)" = 0 ] || echo sudo -E)
-# cuInterpose (docs/interpose.md): NVIDIA's release v0.2.0-rc.2. Its build
+# cuInterpose (docs/interpose.md): NVIDIA's release v0.4.1. Its build
 # takes only cuda.h from CUDA_HEADERS_IMAGE; any CUDA 13 headers do.
 CUINTERPOSE_REPO ?= https://github.com/ai-dynamo/snapshot.git
-CUINTERPOSE_REF ?= 50bf0db3575df64c968e3f3255d5fa8938950b7a
+CUINTERPOSE_REF ?= 1c1e2dde1b6dbf18f2c9d1c2b0767e8ae560353d
 CUDA_HEADERS_IMAGE ?= nvidia/cuda:13.3.0-devel-ubuntu24.04
 
 build:

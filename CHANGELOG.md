@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- cuInterpose is v0.4.1 (was v0.2.0-rc.2). From NVIDIA's changes: allocations
+  that cannot be exported but that another GPU maps are restored, an export
+  stays importable after its creator releases the memory (DeepGEMM does this),
+  and an imported multicast object is no longer exported.
+- CRIU snapshots carry their own cuInterpose and restore as before.
 - Default NVIDIA engine image updated to vLLM v0.36.0, from
   registry.warmctl.io: `vllm/vllm-openai:v0.36.0-x86_64-zstd` (zstd layers, about
   7.6 GiB vs 9.60 GiB gzip) with NVIDIA's libcuda 620.70.10 (CUDA 13.5) instead
