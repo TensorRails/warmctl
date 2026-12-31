@@ -22,6 +22,9 @@ on:
       image_tag:
         description: Optional image tag (defaults to the release tag)
         required: false
+      cuda_base_tag:
+        description: Build deploy/images/vllm-0.36-cu13compat620 from the selected ref and publish it as vllm-openai under this new tag
+        required: false
       base:
         description: Optional pinned CUDA base, or the prior vllm-rocm@sha256 digest for a ROCm candidate
         required: false
@@ -31,12 +34,12 @@ permissions:
   attestations: read
 
 concurrency:
-  group: runtime-image-${{ inputs.rocm_candidate_tag || inputs.image_tag || inputs.release || github.sha }}
+  group: runtime-image-${{ inputs.rocm_candidate_tag || inputs.cuda_base_tag || inputs.image_tag || inputs.release || github.sha }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: ${{ !inputs.rocm_verify_only && inputs.rocm_candidate_tag == '' && !inputs.rocm_base_only }}
+    if: ${{ !inputs.rocm_verify_only && inputs.rocm_candidate_tag == '' && !inputs.rocm_base_only && inputs.cuda_base_tag == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -128,6 +131,72 @@ jobs:
       - name: Remove credentials
         if: always()
         run: rm -f "$HOME/.docker/config.json"
+
+  cuda-base:
+    if: ${{ inputs.cuda_base_tag != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.cuda_base_tag }}
+      LOCAL: localhost:5000/warmctl/vllm-openai
+      PUBLIC: registry.warmctl.io/warmctl/vllm-openai
+    steps:
+      - name: Validate inputs
+        env:
+          OTHER_INPUTS: ${{ inputs.release || inputs.image_tag || inputs.base || inputs.rocm_candidate_tag || inputs.rocm_verify_only || inputs.rocm_base_only }}
+        run: |
+          [[ "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
+          [[ -z "$OTHER_INPUTS" || "$OTHER_INPUTS" == false ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make room, install the pinned registry client, refuse a published tag
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache
+          df -h /
+          curl -fsSL --retry 3 https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64 -o "$RUNNER_TEMP/regctl"
+          echo "3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc  $RUNNER_TEMP/regctl" | sha256sum -c -
+          chmod 0755 "$RUNNER_TEMP/regctl"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          if "$RUNNER_TEMP/regctl" image digest "$PUBLIC:$TAG" 2> "$RUNNER_TEMP/tag-lookup"; then
+            echo "$PUBLIC:$TAG is already published" >&2; exit 1
+          fi
+          grep -Eiq '404|manifest unknown|not found' "$RUNNER_TEMP/tag-lookup" || { cat "$RUNNER_TEMP/tag-lookup" >&2; exit 1; }
+          docker run -d --name base-registry -p 127.0.0.1:5000:5000 registry:2
+      # The container driver passes the base's zstd layers through unchanged;
+      # docker push would compress them again with gzip.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+      - name: Build
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false \
+            --output "type=image,name=$LOCAL:$TAG,push=true,registry.insecure=true,oci-mediatypes=true,compression=zstd" \
+            deploy/images/vllm-0.36-cu13compat620
+      - name: Publish with bounded registry chunks
+        env:
+          WARMCTL_REGISTRY_AUTH: ${{ secrets.WARMCTL_REGISTRY_AUTH }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/base-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          (umask 077; jq -ec 'select((.auths | keys) == ["registry.warmctl.io"])' <<< "$WARMCTL_REGISTRY_AUTH" > "$DOCKER_CONFIG/config.json")
+          regctl registry set localhost:5000 --tls disabled
+          regctl registry set registry.warmctl.io --blob-chunk 67108864 --blob-max 67108864
+          digest=$(regctl image digest "$LOCAL:$TAG")
+          regctl image copy "$LOCAL:$TAG" "$PUBLIC:$TAG"
+          test "$digest" = "$(regctl image digest "$PUBLIC:$TAG")"
+          printf '%s:%s@%s\n' "$PUBLIC" "$TAG" "$digest" | tee cuda-base.txt
+          cat cuda-base.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cuda-base
+          path: cuda-base.txt
+          if-no-files-found: error
+      - name: Remove credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/base-auth/config.json"
 
   rocm-candidate:
     if: ${{ !inputs.rocm_verify_only && (inputs.rocm_candidate_tag != '' || inputs.rocm_base_only) }}
