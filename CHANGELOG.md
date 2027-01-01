@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `gemma4-26b-a4b-rtx6000`: Gemma 4 26B-A4B on one RTX PRO 6000 with 64K context,
+  text only. The public catalog has the snapshot.
+
 ## v2.0.0-beta.27 — 2027-01-01
 
 - `warmctl catalog` shows one row per platform, the snapshot `up NAME` takes. A
