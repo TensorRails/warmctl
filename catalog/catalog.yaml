@@ -16,7 +16,7 @@ models:
   - name: qwen4-35b-a3b
     title: Qwen4-35B-A3B FP8
     license: Apache-2.0
-    description: Hybrid MoE, one H200.
+    description: Hybrid MoE, one large GPU.
   - name: qwen38-27b
     title: Qwen3.8-27B FP8
     license: Apache-2.0
