@@ -11,7 +11,7 @@ Examples:
 
 Flags:
   --all
-        also list the platforms this host cannot restore, with the reason
+        list every snapshot by its tag, with the reason up does not take it
   --json
         print JSON
 

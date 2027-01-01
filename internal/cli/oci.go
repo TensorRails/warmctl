@@ -169,21 +169,9 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if len(pos) != 1 || reference(pos[0], cfg) == "" {
 		return usagef("pull needs one NAME[:TAG], oci://REGISTRY/REPO[:TAG] or dir:PATH")
 	}
-	// From an index, a snapshot on hardware this host has, busy or not, that
-	// it can restore the way up will: CRIU through Docker or in a privileged
-	// pod, DMTCP in place, so a pod without privileges takes the DMTCP one.
-	// A host that is neither (no Docker, not the runtime image) takes either.
-	restorable := func(manifest.Manifest) error { return nil }
-	if inPlace, _, err := restore.Choose(ctx, where, hostProbe(*sock)); err == nil {
-		restorable = func(m manifest.Manifest) error { return restore.CanRestore(m, inPlace, tools) }
-	} else if where != restore.ModeAuto {
+	fits, err := hostFits(ctx, where, *sock, tools)
+	if err != nil {
 		return err
-	}
-	fits := func(m manifest.Manifest) error {
-		if err := restorable(m); err != nil {
-			return err
-		}
-		return restore.Fits(ctx, m.Hardware)
 	}
 	// stdout is the directory alone, for DIR=$(warmctl pull NAME).
 	p := progress.New(stderr, format)
@@ -194,6 +182,26 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		fmt.Fprintln(stdout, dir)
 	}
 	return err
+}
+
+// hostFits returns the check of an index's entries on this host: a snapshot on
+// hardware it has, busy or not, that it can restore the way up will: CRIU
+// through Docker or in a privileged pod, DMTCP in place, so a pod without
+// privileges takes the DMTCP one. A host that is neither (no Docker, not the
+// runtime image) takes either.
+func hostFits(ctx context.Context, mode, sock string, tools dmtcp.Tools) (func(manifest.Manifest) error, error) {
+	restorable := func(manifest.Manifest) error { return nil }
+	if inPlace, _, err := restore.Choose(ctx, mode, hostProbe(sock)); err == nil {
+		restorable = func(m manifest.Manifest) error { return restore.CanRestore(m, inPlace, tools) }
+	} else if mode != restore.ModeAuto {
+		return nil, err
+	}
+	return func(m manifest.Manifest) error {
+		if err := restorable(m); err != nil {
+			return err
+		}
+		return restore.Fits(ctx, m.Hardware)
+	}, nil
 }
 
 // pullSnapshot fetches ref into output, or into <state>/pulled/<digest>

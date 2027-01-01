@@ -28,8 +28,9 @@ not fit. A tag
 ## Catalog
 
 `warmctl catalog` lists the models a registry publishes, one row per platform
-this host can restore. `--all` adds the other platforms with the reason they
-do not fit, `--json` prints JSON.
+this host can restore: the snapshot `up NAME` takes. `--all` lists every
+snapshot by its tag, with the reason `up` passes it over: it does not fit this
+host, or another one of the same platform is newer. `--json` prints JSON.
 
 ```
 MODEL               PLATFORM          SIZE     STATUS  LICENSE

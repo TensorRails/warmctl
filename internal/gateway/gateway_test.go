@@ -23,12 +23,14 @@ func TestGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	upstream := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(20 * time.Millisecond)
 		w.Write([]byte(`{"choices":[{"text":"hi"}],"path":"` + r.URL.Path + `"}`))
 	}), ReadHeaderTimeout: time.Second}
 	go upstream.Serve(l)
 	defer upstream.Close()
 	var tokens atomic.Int32
-	g := New(sock, func() { tokens.Add(1) })
+	var took atomic.Int64
+	g := New(sock, func(d time.Duration) { tokens.Add(1); took.Store(int64(d)) })
 	front := httptest.NewServer(g)
 	defer front.Close()
 	get := func(method, path string) (int, string) {
@@ -48,6 +50,8 @@ func TestGateway(t *testing.T) {
 		t.Fatalf("not-ready health %d", code)
 	}
 	g.SetReady(true)
+	ready := time.Now()
+	time.Sleep(50 * time.Millisecond) // an idle gateway is not a slow token
 	for _, path := range []string{"/v1/completions", "/v1/chat/completions"} {
 		if code, body := get("POST", path); code != 200 || !strings.Contains(body, path) {
 			t.Fatalf("%s: %d %s", path, code, body)
@@ -55,6 +59,9 @@ func TestGateway(t *testing.T) {
 	}
 	if tokens.Load() != 1 {
 		t.Fatalf("first token marked %d times", tokens.Load())
+	}
+	if d := time.Duration(took.Load()); d < 20*time.Millisecond || d > time.Since(ready)-50*time.Millisecond {
+		t.Fatalf("first token took %s from its request", d)
 	}
 	for _, refused := range []string{"/sleep", "/collective_rpc", "/wake_up"} {
 		if code, _ := get("POST", refused); code != 404 {

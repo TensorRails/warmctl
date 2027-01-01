@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl catalog` shows one row per platform, the snapshot `up NAME` takes. A
+  model with snapshots for two engine images was listed twice. It applies `up`'s
+  checks too: in the runtime image, a snapshot of another base is no longer
+  `ready`. `--all` lists every snapshot by its tag and says which one `up` takes.
+- `up` prints how long the first completion took from its own request next to
+  the time since the start, which includes the wait for a client:
+  `first host-gateway token 18.6s after start, 0.08s after its request`.
+
 ## v2.0.0-beta.26 — 2027-01-01
 
 - The public catalog drops `qwen36-35b-a3b`, `qwen36-27b`, `qwen3-30b-a3b` and

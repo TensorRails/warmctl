@@ -192,9 +192,7 @@ func (r *restore) admit(context.Context) error {
 		return listenError(listen, err)
 	}
 	r.listener = r.o.TLS.Listen(l)
-	r.gw = gateway.New(filepath.Join(r.dir, "io", "inference.sock"), func() {
-		r.p.Marker("first host-gateway token %.1fs", r.p.Elapsed())
-	})
+	r.gw = gateway.New(filepath.Join(r.dir, "io", "inference.sock"), firstToken(r.p))
 	r.gw.SetReady(true)
 	r.p.Marker("serving started %.1fs", r.p.Elapsed())
 	r.p.Printf("serving %s on %s", r.m.Profile.ID, r.o.TLS.URL(l.Addr()))

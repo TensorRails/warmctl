@@ -19,14 +19,17 @@ import (
 	"oras.land/oras-go/v2/registry/remote"
 
 	"github.com/TensorRails/warmctl/v2/internal/config"
+	"github.com/TensorRails/warmctl/v2/internal/dmtcp"
+	"github.com/TensorRails/warmctl/v2/internal/docker"
 	"github.com/TensorRails/warmctl/v2/internal/host"
+	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
 	"github.com/TensorRails/warmctl/v2/internal/progress"
 	"github.com/TensorRails/warmctl/v2/internal/restore"
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
-// catalogRow is one platform of one model as `catalog` shows it.
+// catalogRow is one snapshot of one model as `catalog` shows it.
 type catalogRow struct {
 	Model    string  `json:"model"`
 	Platform string  `json:"platform"`
@@ -43,7 +46,7 @@ func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	fs := newFlags("catalog")
 	var f ociFlags
 	f.register(fs)
-	all := fs.Bool("all", false, "also list the platforms this host cannot restore, with the reason")
+	all := fs.Bool("all", false, "list every snapshot by its tag, with the reason up does not take it")
 	asJSON := fs.Bool("json", false, "print JSON")
 	publish := fs.String("publish", "", "publish this catalog YAML file to the registry")
 	state := fs.String("state-dir", DefaultState, "state directory")
@@ -71,7 +74,11 @@ func runCatalog(ctx context.Context, args []string, stdout, stderr io.Writer) er
 	if err != nil && !*all {
 		return fmt.Errorf("%w; --all lists every platform", err)
 	}
-	rows, err := catalogRows(ctx, ns, repo, gpus, store.Store{Root: *state}, o)
+	fits, err := hostFits(ctx, restore.ModeAuto, docker.DefaultSocket, dmtcp.DefaultTools())
+	if err != nil {
+		return err
+	}
+	rows, err := catalogRows(ctx, ns, repo, gpus, store.Store{Root: *state}, fits, o)
 	if err != nil {
 		return err
 	}
@@ -107,7 +114,7 @@ func publishCatalog(ctx context.Context, repo *remote.Repository, file, ns strin
 // the catalog's order. An entry for GPUs this host lacks is ruled out by its
 // annotations; the others get the host check on their manifest.json.
 func catalogRows(ctx context.Context, ns string, repo *remote.Repository, gpus []host.GPU, s store.Store,
-	o oci.Options) ([]catalogRow, error) {
+	fits func(manifest.Manifest) error, o oci.Options) ([]catalogRow, error) {
 	cat, err := oci.FetchCatalog(ctx, repo)
 	if err != nil {
 		return nil, err
@@ -126,7 +133,7 @@ func catalogRows(ctx context.Context, ns string, repo *remote.Repository, gpus [
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			rows[i], errs[i] = modelRows(ctx, ns, model, count, s, o)
+			rows[i], errs[i] = modelRows(ctx, ns, model, count, s, fits, o)
 		}()
 	}
 	wg.Wait()
@@ -141,7 +148,7 @@ func catalogRows(ctx context.Context, ns string, repo *remote.Repository, gpus [
 }
 
 func modelRows(ctx context.Context, ns string, model oci.Model, count map[string]int, s store.Store,
-	o oci.Options) ([]catalogRow, error) {
+	fits func(manifest.Manifest) error, o oci.Options) ([]catalogRow, error) {
 	mrepo, _, err := oci.Repository(oci.Scheme+ns+"/"+model.Name, o)
 	if err != nil {
 		return nil, err
@@ -150,20 +157,42 @@ func modelRows(ctx context.Context, ns string, model oci.Model, count map[string
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", model.Name, err)
 	}
-	var rows []catalogRow
-	for _, e := range entries {
+	return entryRows(model, entries, func(e ocispec.Descriptor) (string, bool) {
+		return entryStatus(ctx, mrepo, e, count, s, fits)
+	}), nil
+}
+
+// entryRows makes a row of every index entry. Of the snapshots of one platform
+// that this host can restore, as for two engine images, `up NAME` takes one;
+// the others name it and do not count as fitting.
+func entryRows(model oci.Model, entries []ocispec.Descriptor,
+	status func(ocispec.Descriptor) (string, bool)) []catalogRow {
+	rows := make([]catalogRow, 0, len(entries))
+	taken := map[string]int{}
+	for i, e := range entries {
 		row := catalogRow{Model: model.Name, Platform: e.Annotations[oci.AnnotationPlatform],
 			Tag: e.Annotations[ocispec.AnnotationRefName], License: model.License}
 		size, _ := strconv.ParseInt(e.Annotations[oci.AnnotationSize], 10, 64)
 		row.GiB = float64(size) / (1 << 30)
-		row.Status, row.fits = entryStatus(ctx, mrepo, e, count, s)
+		row.Status, row.fits = status(e)
 		rows = append(rows, row)
+		if !row.fits {
+			continue
+		}
+		if t, ok := taken[row.Platform]; !ok || oci.Preferred(e, entries[t]) {
+			taken[row.Platform] = i
+		}
 	}
-	return rows, nil
+	for i := range rows {
+		if t := taken[rows[i].Platform]; rows[i].fits && t != i {
+			rows[i].Status, rows[i].fits = "up takes "+rows[t].Tag, false
+		}
+	}
+	return rows
 }
 
 func entryStatus(ctx context.Context, repo *remote.Repository, e ocispec.Descriptor, count map[string]int,
-	s store.Store) (string, bool) {
+	s store.Store, fits func(manifest.Manifest) error) (string, bool) {
 	gpu := e.Annotations[oci.AnnotationGPU]
 	n, _ := strconv.Atoi(e.Annotations[oci.AnnotationGPUs])
 	if count[gpu] < n {
@@ -171,7 +200,7 @@ func entryStatus(ctx context.Context, repo *remote.Repository, e ocispec.Descrip
 	}
 	m, err := oci.ReadManifest(ctx, repo, e.Annotations[ocispec.AnnotationRefName])
 	if err == nil {
-		err = restore.Fits(ctx, m.Hardware)
+		err = fits(m)
 	}
 	if err != nil {
 		return err.Error(), false
@@ -197,9 +226,19 @@ func printCatalog(stdout io.Writer, rows []catalogRow, all, asJSON bool) error {
 		return enc.Encode(shown)
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "MODEL\tPLATFORM\tSIZE\tSTATUS\tLICENSE")
+	// With --all a platform may have several rows; the tag, which starts with
+	// the platform, tells them apart and is what `up NAME:TAG` takes.
+	column := "PLATFORM"
+	if all {
+		column = "TAG"
+	}
+	fmt.Fprintf(tw, "MODEL\t%s\tSIZE\tSTATUS\tLICENSE\n", column)
 	for _, r := range shown {
-		fmt.Fprintf(tw, "%s\t%s\t%.0f GiB\t%s\t%s\n", r.Model, r.Platform, r.GiB, r.Status, r.License)
+		where := r.Platform
+		if all {
+			where = r.Tag
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%.0f GiB\t%s\t%s\n", r.Model, where, r.GiB, r.Status, r.License)
 	}
 	if len(shown) == 0 {
 		fmt.Fprintln(tw, "(no model of this registry restores on this host; --all lists them)")

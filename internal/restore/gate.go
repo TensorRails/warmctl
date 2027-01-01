@@ -35,9 +35,7 @@ func OpenGate(listen string, t *gateway.TLS, runDir string, p *progress.Log) (*G
 		return nil, listenError(listen, err)
 	}
 	l = t.Listen(l)
-	gw := gateway.New(filepath.Join(runDir, "io", "inference.sock"), func() {
-		p.Marker("first host-gateway token %.1fs", p.Elapsed())
-	})
+	gw := gateway.New(filepath.Join(runDir, "io", "inference.sock"), firstToken(p))
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gate{addr: l.Addr(), gw: gw, cancel: cancel, done: make(chan struct{})}
 	go func() {
@@ -46,6 +44,14 @@ func OpenGate(listen string, t *gateway.TLS, runDir string, p *progress.Log) (*G
 	}()
 	p.Printf("gateway on %s: not ready", t.URL(g.addr))
 	return g, nil
+}
+
+// firstToken marks the first completion through the gateway. The time since the
+// start includes the wait for somebody to ask; the request's own does not.
+func firstToken(p *progress.Log) func(time.Duration) {
+	return func(took time.Duration) {
+		p.Marker("first host-gateway token %.1fs after start, %.2fs after its request", p.Elapsed(), took.Seconds())
+	}
 }
 
 // CheckListen refuses an address the gateway could not take. A host restore

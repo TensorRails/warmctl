@@ -22,13 +22,13 @@ type Gateway struct {
 	active int
 	idle   chan struct{}
 	proxy  *httputil.ReverseProxy
-	token  func()
+	token  func(time.Duration)
 	once   sync.Once
 }
 
 // New forwards to the engine behind socket; onToken runs once, when the
-// first completion bytes go out.
-func New(socket string, onToken func()) *Gateway {
+// first completion bytes go out, with the time since that request came in.
+func New(socket string, onToken func(time.Duration)) *Gateway {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -127,7 +127,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.done()
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	if r.Method == http.MethodPost && g.token != nil {
-		w = &tokenWriter{ResponseWriter: w, g: g}
+		w = &tokenWriter{ResponseWriter: w, g: g, start: time.Now()}
 	}
 	g.proxy.ServeHTTP(w, r)
 }
@@ -136,6 +136,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type tokenWriter struct {
 	http.ResponseWriter
 	g      *Gateway
+	start  time.Time
 	status int
 }
 
@@ -150,7 +151,7 @@ func (w *tokenWriter) Write(p []byte) (int, error) {
 	}
 	n, err := w.ResponseWriter.Write(p)
 	if n > 0 && w.status == http.StatusOK && (bytes.Contains(p, []byte("choices")) || bytes.Contains(p, []byte("data:"))) {
-		w.g.once.Do(w.g.token)
+		w.g.once.Do(func() { w.g.token(time.Since(w.start)) })
 	}
 	return n, err
 }
