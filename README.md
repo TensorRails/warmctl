@@ -55,9 +55,9 @@ warmctl up ghcr.io/you/my-llama
 </p>
 
 A cold `warmctl up`: the 380 GiB snapshot is on a shared file system, nothing of
-it is in memory, and the engine serves after **40 s**. On the same machine vLLM
-needed ~850 s to get ready while we built the snapshot. `warmctl up` plays in real
-time; only the wait for the page cache to drop is cut. [Watch it with a pause
+it is in memory, and the engine serves after **40 s**. On the same kind of
+machine vLLM needed ~850 s to get ready while we built the snapshot. `warmctl up`
+plays in real time; only the wait for the page cache to drop is cut. [Watch it with a pause
 button](https://warmctl.io/#demo), or play
 [the recording](docs/demo/glm53-8xh200.cast) with `asciinema play`.
 
