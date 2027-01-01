@@ -26,7 +26,6 @@ vllm:
   enable-chunked-prefill: true
   enable-prefix-caching: true
   limit-mm-per-prompt: {image: 0, video: 0}
-  mamba-cache-mode: align
   engram-config: {cpu_offload: false, dp_shared_memory: false, use_thp: false}
   speculative-config: {method: mtp, num_speculative_tokens: 3}
   reasoning-parser: qwen3

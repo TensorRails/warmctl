@@ -16,7 +16,6 @@ vllm:
   # activations, 56 KV + KDA state, the rest headroom.
   kv-cache-memory-bytes: 60129542144
   quantization: fp8
-  mamba-cache-mode: align
   enable-chunked-prefill: true
   enable-auto-tool-choice: true
   tool-call-parser: glm47

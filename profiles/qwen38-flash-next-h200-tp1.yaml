@@ -19,7 +19,6 @@ vllm:
   enable-chunked-prefill: true
   moe-backend: marlin
   limit-mm-per-prompt: {image: 0, video: 0}
-  mamba-cache-mode: align
   # Engram tables in pinned host memory, carried by the CRIU dump (as for DeepSeek-V4.1).
   engram-config: {cpu_offload: true, dp_shared_memory: false, use_thp: false}
   speculative-config: {method: mtp, num_speculative_tokens: 3}

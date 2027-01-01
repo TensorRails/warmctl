@@ -10,7 +10,6 @@ vllm:
   max-num-batched-tokens: 2560
   quantization: fp8
   # The pinned vLLM accepts none/align; align is its prefix-caching mode.
-  mamba-cache-mode: align
   limit-mm-per-prompt: {image: 0, video: 0}
 env:
   DG_JIT_CACHE_DIR: /workspace/deep_gemm
