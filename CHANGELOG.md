@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.27 — 2027-01-01
 
 - `warmctl catalog` shows one row per platform, the snapshot `up NAME` takes. A
   model with snapshots for two engine images was listed twice. It applies `up`'s
