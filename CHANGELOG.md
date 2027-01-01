@@ -8,6 +8,9 @@
   stay for `warmctl build`.
 - `qwen4-35b-a3b-h200-tp1` and `qwen38-27b-h100-tp1`: profiles for
   Qwen4-35B-A3B FP8 on one H200 and Qwen3.8-27B FP8 on one H100.
+- `qwen4-35b-a3b-rtx6000` and `gpt-oss-20b-rtx6000`: both models on one RTX PRO
+  6000 with 128K context. `qwen38-27b-l40s-tp1`: Qwen3.8-27B FP8 on one L40S
+  with 32K context.
 - Profiles on the default image no longer pass `--mamba-cache-mode`, which vLLM
   v0.36.0 dropped: `build` of the Qwen3.6, Qwen3.8, Nemotron 3.5 and GLM-5.3
   Flash profiles failed with "unrecognized arguments".
