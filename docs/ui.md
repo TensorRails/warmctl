@@ -40,6 +40,9 @@ that generate text from safetensors; **All types** adds the rest. The size and t
 green dot of a row are estimates from the number of parameters: open the model for
 the size of its files. That a model fits does not mean that vLLM supports it.
 
+When no GPU is free, Serve and Build ask whether to take the place of the model
+that runs. It goes on serving while the new one downloads, and stops after that.
+
 A model that Hugging Face gates needs a token: `HF_TOKEN` or the host's `hf`
 login, or one typed into the console, which keeps it in memory alone.
 

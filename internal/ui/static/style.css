@@ -66,6 +66,7 @@ body > header { display: flex; align-items: center; justify-content: space-betwe
 .dock { display: flex; align-items: center; gap: var(--s1); min-width: 0; padding: 5px; border-radius: var(--capsule); }
 nav { display: flex; flex: 1; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 nav a { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 36px; padding: 0 14px; border-radius: var(--capsule); color: var(--muted); font-weight: 500; text-decoration: none; }
+nav a:focus-visible { outline-offset: -2px; } /* nav scrolls, and would cut the ring */
 nav a:hover { color: var(--ink); background: var(--fill); }
 nav a[aria-current] { color: #fff; background: #0a0b0d; box-shadow: inset 0 0 0 1px rgba(255,255,255,.16); }
 :root[data-theme="light"] nav a[aria-current] { background: #111318; box-shadow: none; }
@@ -137,7 +138,6 @@ select option { background: var(--raised); }
 .ctrl .inline input { flex: 1; height: 38px; }
 .ctrl .inline button { height: 38px; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--s3); }
-.fields.four { grid-template-columns: 1.4fr .8fr .8fr 2fr; }
 .checks { gap: var(--s2) var(--s5); }
 .more summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 .more > .stack { padding-top: var(--s3); }
@@ -212,7 +212,7 @@ tbody tr:hover { background: var(--row); }
 .hw .here td:first-child { box-shadow: inset 3px 0 var(--lime); }
 .hw .here td:first-child { font-weight: 600; }
 .hf-split { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); border-top: 1px solid var(--line); }
-.hf-list { height: 468px; overflow: auto; transition: opacity .2s; border-right: 1px solid var(--line); }
+.hf-list { contain: size; min-height: 520px; overflow: auto; transition: opacity .2s; border-right: 1px solid var(--line); } /* as tall as the card next to it */
 .hf-list table { table-layout: fixed; }
 .hf-list.busy { opacity: .55; }
 .hf-list .c-params { width: 62px; }
@@ -244,7 +244,9 @@ tbody tr:hover { background: var(--row); }
 .hf-list tr[data-act] { cursor: pointer; }
 .hf-list tr.on td:first-child { box-shadow: inset 3px 0 var(--lime); }
 .hf-list tr.on td { background: var(--row); }
-#detail { padding-top: var(--s4); gap: var(--s4); }
+#chosen { align-content: start; padding-top: var(--s4); gap: 20px; scroll-margin: 84px 0 16px; }
+#detail { gap: var(--s4); }
+#buildNotes:empty { display: none; }
 #detail .empty { padding: 0; }
 .meter { height: 6px; border-radius: 3px; background: var(--fill); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--violet), var(--lime)); }
@@ -370,7 +372,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
   .row .side { text-align: left; }
 }
 @media (max-width: 640px) {
-  .hf-split, .fields, .fields.three, .fields.four, .checkrow { grid-template-columns: minmax(0,1fr); }
+  .hf-split, .fields, .fields.three, .checkrow { grid-template-columns: minmax(0,1fr); }
   .hf-list { border-right: 0; border-bottom: 1px solid var(--line); }
   .dock button { padding: 0 13px; font-size: 0; gap: 0; }
   nav a { padding: 0 9px; font-size: 13px; }

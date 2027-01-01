@@ -195,6 +195,13 @@ func TestPick(t *testing.T) {
 		err.Error() != "needs 2 free NVIDIA H100 80GB HBM3, this host has 3× NVIDIA H100 80GB HBM3, 1× NVIDIA L40S with 1 of them free" {
 		t.Fatalf("too few free GPUs: %v", err)
 	}
+	// Busy is only what becomes possible once the GPUs are free.
+	for n, want := range map[int]bool{2: true, 4: false} {
+		_, err := Pick(gpus, n, "NVIDIA H100 80GB HBM3", busy, locks)
+		if be := new(BusyError); errors.As(err, &be) != want {
+			t.Errorf("%d GPUs: %v, busy must be %v", n, err, want)
+		}
+	}
 	if !Leased(locks, gpus[2]) || Leased(locks, gpus[0]) {
 		t.Fatal("lease state misread")
 	}

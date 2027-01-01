@@ -52,7 +52,7 @@
     <div id="serveHead" class="headline"></div>
     <div id="attention" class="stack"></div>
     <div id="tiles" class="tiles panel"></div>
-    <div class="jobs" data-jobs="up down"></div>
+    <div class="jobs" data-jobs="up down pull"></div>
     <section class="panel" id="runningPanel"><div class="bar"><h2>Running</h2></div><div id="running" class="rows"></div><p id="runningError" class="empty" hidden></p></section>
     <section class="panel"><div class="bar"><h2>Ready</h2></div><div id="ready" class="rows"></div><p id="readyEmpty" class="empty" hidden></p></section>
     <details class="panel fold"><summary><h2>Activity</h2></summary>
@@ -62,7 +62,7 @@
 
   <section id="view-build" class="view" hidden>
     <div class="viewhead"><h1>Build</h1><button type="button" class="plain" data-act="token-sheet" id="tokenButton">HF token</button></div>
-    <div class="jobs" data-jobs="build"></div>
+    <div class="jobs" data-jobs="build pull"></div>
     <section class="panel">
       <div class="bar">
         <div class="seg" id="source"><button type="button" data-act="source" data-to="hub">Hugging Face</button><button type="button" data-act="source" data-to="dir">On disk</button></div>
@@ -70,23 +70,25 @@
         <form id="dirForm" hidden><input id="dirInput" name="dir" aria-label="Model directory on this host" placeholder="/models/my-llama" spellcheck="false"></form>
       </div>
       <div id="chips" class="makers"></div>
-      <div class="hf-split" id="split"><div class="hf-list"><table><colgroup><col><col class="c-params"><col class="c-size"><col class="c-fits"></colgroup><tbody id="found"></tbody></table></div><div class="pad stack" id="detail"></div></div>
+      <div class="hf-split" id="split"><div class="hf-list"><table><colgroup><col><col class="c-params"><col class="c-size"><col class="c-fits"></colgroup><tbody id="found"></tbody></table></div><div class="pad stack" id="chosen">
+        <div class="stack" id="detail"></div>
+        <form id="buildForm" class="stack" hidden>
+          <div class="fields">
+            <div class="ctrl"><label for="bName">Name</label><input id="bName" name="output" spellcheck="false"></div>
+            <div class="ctrl"><label for="bContext">Context</label><input id="bContext" name="context" type="number" min="1024" step="1024" placeholder="auto"></div>
+          </div>
+          <details class="more"><summary>More</summary><div class="stack">
+            <div class="ctrl"><label for="bTo">Push to</label><input id="bTo" name="to" spellcheck="false" placeholder="oci://registry/repo:tag"></div>
+            <div class="fields"><div class="ctrl"><label for="bGpus">GPUs</label><input id="bGpus" name="gpus" spellcheck="false" placeholder="auto"></div>
+            <div class="ctrl"><label for="bParallel">Tensor parallel size</label><input id="bParallel" name="parallel" type="number" min="1" placeholder="1"></div></div>
+            <div class="ctrl"><label for="bExtra">vLLM flags</label><input id="bExtra" name="extra" placeholder="--max-num-seqs 64" spellcheck="false"></div>
+            <div class="inline checks"><label class="check"><input type="checkbox" name="compress"><span>Compress</span></label><label class="check"><input type="checkbox" name="plain_http"><span>Plain HTTP registry</span></label></div>
+          </div></details>
+          <div id="buildNotes" class="stack"></div>
+          <div class="foot"><button type="button" class="plain" data-act="copy-command" id="buildCommand">Copy command</button><button id="buildButton" class="primary" disabled>Build</button></div>
+        </form>
+      </div></div>
     </section>
-    <form id="buildForm" class="panel pad stack">
-      <div class="fields four">
-        <div class="ctrl"><label for="bName">Name</label><input id="bName" name="output" spellcheck="false"></div>
-        <div class="ctrl"><label for="bContext">Context</label><input id="bContext" name="context" type="number" min="1024" step="1024" placeholder="auto"></div>
-        <div class="ctrl"><label for="bGpus">GPUs</label><input id="bGpus" name="gpus" spellcheck="false" placeholder="auto"></div>
-        <div class="ctrl"><label for="bTo">Push to</label><input id="bTo" name="to" spellcheck="false" placeholder="oci://registry/repo:tag"></div>
-      </div>
-      <details class="more"><summary>More</summary><div class="stack">
-        <div class="fields"><div class="ctrl"><label for="bParallel">Tensor parallel size</label><input id="bParallel" name="parallel" type="number" min="1" placeholder="1"></div>
-        <div class="ctrl"><label for="bExtra">vLLM flags</label><input id="bExtra" name="extra" placeholder="--max-num-seqs 64" spellcheck="false"></div></div>
-        <div class="inline checks"><label class="check"><input type="checkbox" name="compress"><span>Compress</span></label><label class="check"><input type="checkbox" name="plain_http"><span>Plain HTTP registry</span></label></div>
-      </div></details>
-      <div id="buildNotes" class="stack"></div>
-      <div class="foot"><button type="button" class="plain" data-act="copy-command" id="buildCommand">Copy command</button><button id="buildButton" class="primary" disabled>Build</button></div>
-    </form>
   </section>
 
   <section id="view-storage" class="view" hidden>

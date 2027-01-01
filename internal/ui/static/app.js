@@ -148,7 +148,8 @@ function drawJobs() {
     // A card is for what runs, what went wrong, and what can be used next.
     const list = hidden ? [] : jobsOf(box.dataset.jobs.split(' ')).filter(j => !isReady(j) && (j.state === 'running' ||
       (j.state === 'failed' || j.state === 'done' && ['build', 'pull'].includes(j.kind)) && Date.now() - Date.parse(j.ended) < 10 * 60e3));
-    sync(box, list, j => j.id, makeJob, drawJob);
+    // Outside Storage a download matters while a model waits for it.
+    sync(box, list.filter(j => j.kind !== 'pull' || S.view === 'storage' || j.state !== 'done'), j => j.id, makeJob, drawJob);
   });
   const countOf = (id, n) => { $(id).hidden = !n; $(id).textContent = n; };
   countOf('navServe', S.live.instances.length);
@@ -325,9 +326,53 @@ function submit(form, read) {
     e.preventDefault();
     const button = form.querySelector('.primary');
     button.disabled = true;
-    try { await run(read()); $('sheet').close(); } catch (err) { $('sheetError').hidden = false; $('sheetError').textContent = err.message; }
+    try { const r = read(); await (r.kind === 'up' ? serve(r) : run(r)); if ($('sheetBody').contains(form)) $('sheet').close(); } catch (err) { $('sheetError').hidden = false; $('sheetError').textContent = err.message; }
     button.disabled = false;
   });
+}
+const serve = async request => {
+  const { source } = request, here = S.storage?.snapshots.find(s => s.dir === source);
+  const row = S.catalog?.rows?.find(r => r.fits && r.model === source), download = !source.startsWith('/') && row?.status !== 'pulled';
+  const j = await claim(request, here?.ranks || parseInt(row?.platform) || 1, here ? nameOf(here) : row?.title || source, download && (row ? `${row.gib.toFixed(0)} GiB` : true));
+  if (j) notice(`Starting ${j.title}`);
+};
+// claim runs a job that needs GPUs, in the place of what holds them when too
+// few are free. It returns no job when it has to ask first.
+async function claim(request, need, name, download) {
+  await poll();
+  const enough = () => S.live.gpus.filter(g => !g.busy).length >= need;
+  if (request.gpus || enough() || S.live.gpus.length < need) return run(request);
+  const list = S.live.instances, build = request.kind === 'build';
+  if (!list.length) {
+    const job = jobsOf(['build', 'up']).find(j => j.state === 'running');
+    throw new Error(job ? `The GPU is busy: ${verbs[job.kind].toLowerCase()} ${job.title}` : 'The GPU is busy with a program that warmctl did not start');
+  }
+  const body = sheet(`Replace ${list.length > 1 ? 'a model' : list[0].id}?`, `The GPU is busy. ${name} ${download ? `downloads${download === true ? '' : ` ${download}`} first, then ` : ''}${build ? 'builds' : 'serves'} in its place.`,
+    html`<form class="stack">${list.length > 1 && html`<div class="ctrl"><label>Stop</label><select name="stop">${list.map(i => html`<option>${i.id}</option>`)}<option value="">all</option></select></div>`}
+      <div class="foot"><button type="button" data-act="sheet-close">Keep</button><button class="primary">Replace</button></div></form>`);
+  body.firstElementChild.addEventListener('submit', e => {
+    e.preventDefault();
+    const one = list.length > 1 ? e.target.elements.stop.value : list[0].id;
+    $('sheet').close(); location.hash = build ? 'build' : 'serve';
+    attempt(() => replace(request, list.filter(i => !one || i.id === one), download, enough));
+  });
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// replace downloads before it stops anything: what serves goes on until then.
+async function replace(request, old, download, enough) {
+  if (download) {
+    const { id } = await api('jobs', { kind: 'pull', source: request.source, plain_http: !!request.plain_http });
+    let j;
+    do { await wait(1000); await poll(); j = S.live.jobs.find(j => j.id === id); } while (j?.state === 'running');
+    if (j?.state !== 'done') return; // its card says why
+    refresh(true);
+  }
+  for (const i of old) if (S.live.instances.some(now => now.id === i.id)) await api(`instances/${encodeURIComponent(i.id)}/stop`, {});
+  for (let n = 0; !enough(); n++) {
+    if (n > 90) throw new Error(`${old.map(i => i.id).join(', ')} stopped, but the GPU is not free yet`);
+    await wait(700); await poll();
+  }
+  await run(request);
 }
 function serveSheet(source = '', license = '') {
   const gpus = S.live.gpus;
@@ -418,7 +463,7 @@ function drawFound() {
   const q = typed().toLowerCase().split('/').pop();
   const ready = (S.catalog?.rows || []).filter(r => r.fits && (!S.author || makerOf(r.model) === S.author) && `${r.title} ${r.model}`.toLowerCase().includes(q));
   put($('found'), html`${ready.length > 0 && html`<tr class="group"><td colspan="4">Ready, no build</td></tr>${ready.map(r => html`<tr><td><div class="who">${logo(makerOf(r.model), r.title || r.model)}<div><strong title="${r.model}, ${r.license}">${r.title || r.model}</strong><small>${makerOf(r.model)}</small></div></div></td><td class="num">${r.gib.toFixed(0)} GiB</td>
-      <td colspan="2" class="num"><button class="go" data-act="${r.gated && !r.accepted ? 'serve-sheet' : 'serve'}" data-go="serve" data-source="${r.model}" data-license="${r.gated && !r.accepted && r.license}">Serve</button></td></tr>`)}<tr class="group"><td colspan="4">${typed() || S.author ? 'Hugging Face' : 'Trending'}</td></tr>`}
+      <td colspan="2" class="num"><button class="go" data-act="${r.gated && !r.accepted ? 'serve-sheet' : 'serve'}" data-source="${r.model}" data-license="${r.gated && !r.accepted && r.license}">Serve</button></td></tr>`)}<tr class="group"><td colspan="4">${typed() || S.author ? 'Hugging Face' : 'Trending'}</td></tr>`}
     ${S.found.map(f => { const [org, name] = f.id.split('/'); return modelRow('hf://' + f.id, name ? org : '', name || org, `${f.id}, ${count(f.downloads)} downloads a month`, f.gated ? ', gated' : '', html`<td class="num">${f.params > 0 && params(f.params)}</td><td class="num">${f.weights > 0 && html`<span title="Weights, an estimate">≈ ${gib(f.weights)}</span>`}</td>`,
       f.fits !== null && html`<span class="dot ${f.fits ? 'good' : 'none'}" title="${f.fits ? f.parallel > 1 ? `Fits on ${f.parallel} GPUs` : 'Fits' : 'Does not fit'}"></span>`); })}
     ${S.searchError ? html`<tr><td colspan="4" class="job-error">${S.searchError}</td></tr>` : S.next ? html`<tr><td colspan="4"><button type="button" class="plain" data-act="more">More</button></td></tr>` : !S.found.length && S.searched && !$('found').closest('.busy') && html`<tr><td colspan="4" class="muted">Nothing found</td></tr>`}`);
@@ -439,9 +484,11 @@ async function inspect(source) {
     f.context.value = '';
   }
   drawFound(); drawModel(); buildPreview();
+  $('chosen').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // on a phone it is below the list
 }
 function drawModel() {
   const m = S.model, el = $('detail');
+  $('buildForm').hidden = !m || m.loading || !!m.error || !!m.needs_token;
   if (!m) return put(el, html`<p class="empty">Choose a model</p>`);
   if (m.loading) return put(el, html`<p class="empty">Reading ${m.source}…</p>`);
   if (m.error) return put(el, html`<div class="note bad"><span>${m.error}</span></div>`);
@@ -478,7 +525,7 @@ function buildNotes() {
     if (m.exists && f.output.value === m.output.split('/').pop()) bad('This name is taken.');
     if (chosen.some(g => !g)) bad('This host has no such GPU.');
     else {
-      if (chosen.length < ranks) warn(chosen.length ? `Needs ${plural(ranks, 'GPU')}, ${chosen.length} chosen or free.` : 'No GPU is free.');
+      if (chosen.length < ranks) warn(chosen.length ? `Needs ${plural(ranks, 'GPU')}, ${chosen.length} chosen or free.` : S.live.instances.length ? `The GPU serves ${S.live.instances.map(i => i.id).join(', ')}. Build asks before it stops it.` : 'No GPU is free.');
       if (chosen.some(g => g.busy)) warn('A chosen GPU is busy.');
       if (ranks === 1 && chosen.length === 1 && chosen[0].fabric) warn('This GPU is on an NVLink fabric: the snapshot will not restore on 1-GPU hosts.');
     }
@@ -652,7 +699,7 @@ const acts = {
   'sheet-close': () => $('sheet').close(),
   'serve-sheet': d => serveSheet(d.source, d.license),
   'token-sheet': tokenSheet,
-  serve: async d => { const j = await run({ kind: 'up', source: d.source }); notice(`Starting ${j.title}`); if (d.go) location.hash = d.go; },
+  serve: d => serve({ kind: 'up', source: d.source }),
   stop: d => confirmSheet(`Stop ${d.id}?`, 'Requests in flight finish first.', 'Stop', async () => { await api(`instances/${encodeURIComponent(d.id)}/stop`, {}); await poll(); }),
   cancel: async d => { await api(`jobs/${d.id}/cancel`, {}); await poll(); },
   dismiss: async d => { await api(`jobs/${d.id}/dismiss`, {}); await poll(); },
@@ -698,7 +745,7 @@ document.addEventListener('submit', async e => {
   if (f.id === 'dirForm') inspect(f.elements.dir.value.trim());
   if (f.id === 'buildForm') {
     $('buildButton').disabled = true;
-    await attempt(async () => { const j = await run(readBuild()); notice(`Building ${j.title}`); scrollTo({ top: 0, behavior: 'smooth' }); });
+    await attempt(async () => { const m = S.model, j = await claim(readBuild(), +f.elements.parallel.value || 1, m.repo.split('/').pop(), !m.local && gib(m.bytes)); if (j) { notice(`Building ${j.title}`); scrollTo({ top: 0, behavior: 'smooth' }); } });
     buildPreview();
   }
   if (f.classList.contains('token-form')) {

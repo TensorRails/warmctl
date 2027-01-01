@@ -17,6 +17,7 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 
+	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 )
 
@@ -186,7 +187,7 @@ func Preferred(e, other ocispec.Descriptor) bool {
 // names a snapshot, or, when it names an index, an entry whose manifest.json
 // check accepts (nil accepts any): CRIU's where the host takes both, and of
 // those the newest. Otherwise the error lists every platform and why it does not
-// fit.
+// fit, or says that the one that does waits for its GPUs.
 func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check func(manifest.Manifest) error) (
 	string, error) {
 	desc, err := target.Resolve(ctx, ref)
@@ -205,6 +206,7 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 		return "", err
 	}
 	var why []string
+	var busy *host.BusyError
 	var chosen *ocispec.Descriptor
 	for _, e := range idx.Manifests {
 		tag := e.Annotations[ocispec.AnnotationRefName]
@@ -213,6 +215,7 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 			err = check(m)
 		}
 		if err != nil {
+			errors.As(err, &busy)
 			why = append(why, fmt.Sprintf("%s: %v", tag, err))
 			continue
 		}
@@ -225,6 +228,9 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 	}
 	if len(why) == 0 {
 		return "", fmt.Errorf("oci: %s lists no snapshots", ref)
+	}
+	if busy != nil {
+		return "", fmt.Errorf("the GPUs are busy: %w", busy)
 	}
 	return "", fmt.Errorf("no snapshot under %s restores on this host:\n  %s", ref, strings.Join(why, "\n  "))
 }
