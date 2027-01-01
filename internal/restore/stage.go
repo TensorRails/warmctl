@@ -48,7 +48,8 @@ var arrivalWait = 2 * time.Minute
 // reads, the weights, and done, when set, hears of each file once it is
 // complete: the restore runs while the weights still come. A copy whose
 // manifest.json matches is complete and is reused: manifest.json is written
-// last. An encoded snapshot is staged wherever it is.
+// last. An encoded snapshot is staged wherever it is, and one on a virtiofs
+// share that fills the page cache is not (directVirtiofs).
 func Stage(ctx context.Context, dir, dst string, m manifest.Manifest, done func(path string)) (int64, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
