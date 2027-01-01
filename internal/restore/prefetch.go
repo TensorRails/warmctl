@@ -7,12 +7,14 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/TensorRails/warmctl/v2/internal/agent"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 )
 
@@ -24,6 +26,11 @@ const (
 	// file systems reach their bandwidth only with many requests in flight
 	// (one stream of a 10 GiB/s NFS reads below 1 GiB/s).
 	prefetchWorkers = 32
+	// localWorkers is prefetchWorkers on a local disk. Every other read waits
+	// its turn behind the readers: with 32 on a 2 GiB/s disk the small reads
+	// of Docker and CRIU took as long as the whole snapshot, and smaller
+	// chunks did not help. Four still fill that disk.
+	localWorkers = 4
 	// prefetchHeadroom is memory left to the restored processes and the
 	// rest of the host when the prefetch budget is computed.
 	prefetchHeadroom = 16 << 30
@@ -40,14 +47,14 @@ type prefetchJob struct {
 	split              int
 }
 
-// prefetchPlan orders the reads: the CRIU images first, then the weights
+// prefetchPlan orders the reads: the first lane, then the weights
 // round-robin across ranks so every rank's reload finds its first parts in
 // the page cache, in chunks of at most chunk bytes, stopping at budget bytes
 // (budget <= 0: no limit).
-func prefetchPlan(criu, weights []manifest.File, chunk, budget int64) []prefetchJob {
+func prefetchPlan(first, weights []manifest.File, chunk, budget int64) []prefetchJob {
 	var jobs []prefetchJob
 	var total int64
-	for _, f := range append(append([]manifest.File(nil), criu...), byRankRoundRobin(weights)...) {
+	for _, f := range append(append([]manifest.File(nil), first...), byRankRoundRobin(weights)...) {
 		for off := int64(0); off < f.Size; off += chunk {
 			n := min(chunk, f.Size-off)
 			if budget > 0 && total+n > budget {
@@ -83,14 +90,14 @@ func byRankRoundRobin(files []manifest.File) []manifest.File {
 	return out
 }
 
-// prefetchStats tells how the read-ahead went: bytes read, when the CRIU
-// images were all read and when it finished, from its start.
+// prefetchStats tells how the read-ahead went: bytes read, when the files
+// before the weights were all read and when it finished, from its start.
 type prefetchStats struct {
-	start     time.Time
-	bytes     atomic.Int64
-	criuBytes int64
-	criuDone  atomic.Int64 // nanoseconds after start, 0 until done
-	done      atomic.Int64
+	start      time.Time
+	bytes      atomic.Int64
+	firstBytes atomic.Int64
+	firstDone  atomic.Int64 // nanoseconds after start, 0 until done
+	done       atomic.Int64
 }
 
 func (s *prefetchStats) String() string {
@@ -101,53 +108,72 @@ func (s *prefetchStats) String() string {
 	}
 	gib := float64(s.bytes.Load()) / (1 << 30)
 	out := fmt.Sprintf("%.1f GiB in %.1fs (%.2f GiB/s, %s)", gib, elapsed.Seconds(), gib/elapsed.Seconds(), state)
-	if d := s.criuDone.Load(); d > 0 {
-		out += fmt.Sprintf(", CRIU images (%.1f GiB) read by %.1fs", float64(s.criuBytes)/(1<<30), time.Duration(d).Seconds())
+	if d := s.firstDone.Load(); d > 0 {
+		out += fmt.Sprintf(", trees and process images (%.1f GiB) read by %.1fs",
+			float64(s.firstBytes.Load())/(1<<30), time.Duration(d).Seconds())
 	}
 	return out
 }
 
-// Prefetch reads a snapshot's CRIU images and its weights into the page
-// cache with parallel readers while CRIU and cuda-checkpoint restore, so a
-// cold restore from remote storage overlaps reading with the restore steps
-// and the weights reload reads from memory. It reads at most what the host
-// can cache besides the restored processes. By default every reader starts
-// on the CRIU images, which CRIU needs first; WARMCTL_PREFETCH_ORDER=together
-// starts half of them on the weights at once.
+// prefetchFirst are the files read before the weights, in the order the
+// restore opens them: the trees as the agent installs them, then the CRIU
+// images and the rest.
+func prefetchFirst(m manifest.Manifest) []manifest.File {
+	rank := func(f manifest.File) int {
+		if f.Role != manifest.RoleRuntimeFS && f.Role != manifest.RoleFSMeta {
+			return len(agent.DefaultTrees)
+		}
+		name := strings.TrimSuffix(path.Base(f.Path), path.Ext(f.Path))
+		return slices.IndexFunc(agent.DefaultTrees, func(t agent.Tree) bool { return t.Name == name })
+	}
+	files := m.FirstLane()
+	slices.SortStableFunc(files, func(a, b manifest.File) int { return rank(a) - rank(b) })
+	return files
+}
+
+// Prefetch reads a snapshot's trees, its CRIU images and its weights into the
+// page cache with parallel readers while the receiver starts and CRIU and
+// cuda-checkpoint restore, so a cold restore overlaps reading with the
+// restore steps and the weights reload reads from memory. It reads at most
+// what the host can cache besides the restored processes. By default every
+// reader starts on the files the process restore needs first;
+// WARMCTL_PREFETCH_ORDER=together starts half of them on the weights at once.
 func Prefetch(ctx context.Context, dir string, m manifest.Manifest, st *prefetchStats) {
-	var criu []manifest.File
-	for _, f := range m.Files {
+	first := prefetchFirst(m)
+	var firstBytes, criuBytes int64
+	for _, f := range first {
+		firstBytes += f.Size
 		if f.Role == manifest.RoleCRIU {
-			criu = append(criu, f)
-			st.criuBytes += f.Size
+			criuBytes += f.Size
 		}
 	}
-	budget := memAvailable() - st.criuBytes - prefetchHeadroom
-	if budget < st.criuBytes {
-		budget = st.criuBytes
-	}
+	st.firstBytes.Store(firstBytes)
+	budget := max(memAvailable()-criuBytes-prefetchHeadroom, firstBytes)
 	workers := prefetchWorkers
+	if onLocalDisk(dir) {
+		workers = localWorkers
+	}
 	if n, err := strconv.Atoi(os.Getenv("WARMCTL_PREFETCH_WORKERS")); err == nil && n > 0 {
 		workers = n
 	}
-	criuFirst := workers
+	firstReaders := workers
 	if os.Getenv("WARMCTL_PREFETCH_ORDER") == "together" {
-		criuFirst = max(1, workers/2)
+		firstReaders = max(1, workers/2)
 	}
-	criuJobs := prefetchPlan(criu, nil, prefetchChunk, budget)
-	weightJobs := prefetchPlan(nil, m.WeightLane(), prefetchChunk, budget-st.criuBytes)
+	firstJobs := prefetchPlan(first, nil, prefetchChunk, budget)
+	weightJobs := prefetchPlan(nil, m.WeightLane(), prefetchChunk, budget-firstBytes)
 	r := &reader{ctx: ctx, dir: dir, st: st}
-	r.criuLeft.Store(int64(len(criuJobs)))
-	if len(criuJobs) == 0 {
-		st.criuDone.Store(1)
+	r.firstLeft.Store(int64(len(firstJobs)))
+	if len(firstJobs) == 0 {
+		st.firstDone.Store(1)
 	}
-	criuCh, weightCh := feed(ctx, criuJobs), feed(ctx, weightJobs)
+	firstCh, weightCh := feed(ctx, firstJobs), feed(ctx, weightJobs)
 	var wg sync.WaitGroup
 	for i := range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r.run(i < criuFirst, criuCh, weightCh)
+			r.run(i < firstReaders, firstCh, weightCh)
 		}()
 	}
 	wg.Wait()
@@ -156,21 +182,21 @@ func Prefetch(ctx context.Context, dir string, m manifest.Manifest, st *prefetch
 
 // reader is one prefetch's shared state.
 type reader struct {
-	ctx      context.Context
-	dir      string
-	st       *prefetchStats
-	criuLeft atomic.Int64
+	ctx       context.Context
+	dir       string
+	st        *prefetchStats
+	firstLeft atomic.Int64
 }
 
-// run reads the CRIU images first when criuFirst, then weights, until both
+// run reads the first lane when startFirst, then weights, until both
 // channels close.
-func (r *reader) run(criuFirst bool, criuCh, weightCh <-chan prefetchJob) {
+func (r *reader) run(startFirst bool, firstCh, weightCh <-chan prefetchJob) {
 	buf := make([]byte, 8<<20)
-	if criuFirst {
-		for j := range criuCh {
+	if startFirst {
+		for j := range firstCh {
 			r.st.bytes.Add(readRange(r.ctx, filepath.Join(r.dir, j.path), j.offset, j.size, buf))
-			if r.criuLeft.Add(-1) == 0 {
-				r.st.criuDone.Store(int64(time.Since(r.st.start)))
+			if r.firstLeft.Add(-1) == 0 {
+				r.st.firstDone.Store(int64(time.Since(r.st.start)))
 			}
 		}
 	}

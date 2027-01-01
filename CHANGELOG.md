@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `up` from a local disk with a cold page cache is a third faster: Gemma 4
+  26B-A4B (56 GiB) on one RTX PRO 6000 and a 2 GiB/s disk is healthy in 29.9 s,
+  was 43.6 s. The prefetch held up every other read of the disk. It now uses 4
+  readers on a local disk (32 elsewhere, as before; `WARMCTL_PREFETCH_WORKERS`
+  overrides), reads the `fs/` trees first, and through Docker starts before the
+  receiver does.
 - `gemma4-26b-a4b-rtx6000`: Gemma 4 26B-A4B on one RTX PRO 6000 with 64K context,
   text only. The public catalog has the snapshot.
 

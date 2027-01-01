@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/oci"
 )
 
 // The CRIU images come first, then the weights one part per rank in turn;
@@ -36,11 +37,64 @@ func TestPrefetchPlan(t *testing.T) {
 	}
 }
 
+// The files come as the restore opens them, not by path as the manifest lists
+// them: the trees in the agent's order, then the CRIU images; no weights.
+func TestPrefetchFirst(t *testing.T) {
+	var got []string
+	for _, f := range prefetchFirst(manifest.Manifest{Files: []manifest.File{
+		{Path: "criu/pages-1.img", Role: manifest.RoleCRIU}, {Path: "driver/libcuda.so.1", Role: manifest.RoleDriver},
+		{Path: "fs/shm.json", Role: manifest.RoleFSMeta}, {Path: "fs/shm.tar", Role: manifest.RoleRuntimeFS},
+		{Path: "fs/tmp.json", Role: manifest.RoleFSMeta}, {Path: "fs/tmp.tar", Role: manifest.RoleRuntimeFS},
+		{Path: "fs/workspace.json", Role: manifest.RoleFSMeta}, {Path: "fs/workspace.tar", Role: manifest.RoleRuntimeFS},
+		{Path: "weights/rank-000/host.json", Role: manifest.RoleHostTable},
+		{Path: "weights/rank-000/part-00000.bin", Role: manifest.RoleWeights},
+	}}) {
+		got = append(got, f.Path)
+	}
+	want := []string{"fs/workspace.json", "fs/workspace.tar", "fs/tmp.json", "fs/tmp.tar", "fs/shm.json", "fs/shm.tar",
+		"criu/pages-1.img", "driver/libcuda.so.1"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("order %v, want %v", got, want)
+	}
+}
+
+// A pull or a stage in progress is not read ahead; a prefetch ends with the
+// restore's context, and its stats can be printed while it reads.
+func TestReadAhead(t *testing.T) {
+	r := &restore{o: Options{Arrival: oci.NewArrivals()}}
+	r.readAhead(context.Background())
+	if r.pf != nil || r.prefetch != nil {
+		t.Error("prefetch started during an arrival")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "part"), make([]byte, 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := manifest.Manifest{}
+	for range 10000 {
+		m.Files = append(m.Files, manifest.File{Path: "part", Size: 1 << 20, Role: manifest.RoleWeights})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r = &restore{snapshot: dir, m: m}
+	r.readAhead(ctx)
+	_ = r.pf.String()
+	cancel()
+	for start := time.Now(); r.pf.done.Load() == 0; time.Sleep(time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("prefetch outlived its context")
+		}
+	}
+	if n := r.pf.bytes.Load(); n >= m.Bytes() {
+		t.Errorf("read all %d bytes after the context ended", n)
+	}
+}
+
 // Prefetch reads every planned byte of a snapshot directory and returns.
 func TestPrefetchReadsSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	m := manifest.Manifest{Files: []manifest.File{
 		{Path: "criu/pages-1.img", Size: 3 << 20, Role: manifest.RoleCRIU},
+		{Path: "fs/shm.tar", Size: 2 << 20, Role: manifest.RoleRuntimeFS},
 		{Path: "weights/rank-000/part-00000.bin", Size: 5 << 20, Role: manifest.RoleWeights},
 	}}
 	for _, f := range m.Files {
@@ -57,10 +111,10 @@ func TestPrefetchReadsSnapshot(t *testing.T) {
 		t.Setenv("WARMCTL_PREFETCH_ORDER", order)
 		st := &prefetchStats{start: time.Now()}
 		Prefetch(context.Background(), dir, m, st)
-		if got := st.bytes.Load(); got != 8<<20 {
-			t.Errorf("order %q: read %d bytes, want %d", order, got, 8<<20)
+		if got := st.bytes.Load(); got != 10<<20 {
+			t.Errorf("order %q: read %d bytes, want %d", order, got, 10<<20)
 		}
-		if st.criuDone.Load() == 0 || st.done.Load() == 0 {
+		if st.firstDone.Load() == 0 || st.done.Load() == 0 {
 			t.Errorf("order %q: stats not finished: %s", order, st)
 		}
 	}
