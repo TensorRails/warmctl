@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.28 — 2027-01-01
 
 - `up` from a local disk with a cold page cache is a third faster: Gemma 4
   26B-A4B (56 GiB) on one RTX PRO 6000 and a 2 GiB/s disk is healthy in 29.9 s,
