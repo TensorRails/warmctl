@@ -3,7 +3,7 @@
 // shows is polled from the API, and every button runs a warmctl command.
 
 const $ = id => document.getElementById(id);
-const S = { host: null, live: null, storage: null, catalog: null, model: null, source: 'hub', range: '15m', filter: 'fits', found: [], next: '', author: '', all: false, view: 'serve' };
+const S = { host: null, live: null, storage: null, catalog: null, model: null, source: 'hub', range: '15m', filter: 'fits', found: [], next: '', author: '', all: false, fits: !!localStorage.fits, view: 'serve' };
 
 // ── HTML ────────────────────────────────────────────────────────────────
 class Raw { constructor(s) { this.s = s; } }
@@ -427,7 +427,7 @@ const typed = () => $('searchForm').elements.q.value.trim().replace(/^hf:\/\//, 
 let searching = 0;
 async function search(more) {
   const mine = ++searching, list = $('found').closest('.hf-list');
-  const ask = new URLSearchParams({ q: typed(), author: S.author, all: S.all ? 1 : '', cursor: more ? S.next : '' });
+  const ask = new URLSearchParams({ q: typed(), author: S.author, all: S.all ? 1 : '', fits: S.fits ? 1 : '', cursor: more ? S.next : '' });
   S.searched = true; list.classList.add('busy');
   let r;
   try { r = await api('hf/search?' + ask); } catch (e) { r = { models: [], next: '', error: e.message }; }
@@ -454,7 +454,7 @@ const modelRow = (source, org, name, about, note, side, dot) => html`<tr class="
   ${side}<td class="fits">${dot}</td></tr>`;
 function drawFound() {
   $('chips').hidden = S.source === 'dir';
-  put($('chips'), html`${Object.entries(chips).map(([org, name]) => html`<button type="button" class="chip" data-act="author" data-to="${org}" aria-pressed="${S.author === org}">${logo(org, name)}${name}</button>`)}<button type="button" class="chip" data-act="all-types" aria-pressed="${S.all}" title="Also embeddings, speech and GGUF">All types</button>`);
+  put($('chips'), html`${Object.entries(chips).map(([org, name]) => html`<button type="button" class="chip" data-act="author" data-to="${org}" aria-pressed="${S.author === org}">${logo(org, name)}${name}</button>`)}<button type="button" class="chip end" data-act="only-fits" aria-pressed="${S.fits}" title="Only models that fit this host"><span class="dot good"></span>Fits</button><button type="button" class="chip" data-act="all-types" aria-pressed="${S.all}" title="Also embeddings, speech and GGUF">All types</button>`);
   if (S.source === 'dir') {
     const have = (S.storage?.models || []).filter(m => m.complete);
     put($('found'), have.length ? have.map(m => { const [org, name] = m.repo.includes('/') ? m.repo.split('/') : ['', m.repo]; return modelRow(m.dir, org, name, m.dir, '', html`<td class="num"></td><td class="num">${gib(m.bytes)}</td>`, ''); }) : html`<tr><td class="muted">No model on this host</td></tr>`);
@@ -466,7 +466,7 @@ function drawFound() {
       <td colspan="2" class="num"><button class="go" data-act="${r.gated && !r.accepted ? 'serve-sheet' : 'serve'}" data-source="${r.model}" data-license="${r.gated && !r.accepted && r.license}">Serve</button></td></tr>`)}<tr class="group"><td colspan="4">${typed() || S.author ? 'Hugging Face' : 'Trending'}</td></tr>`}
     ${S.found.map(f => { const [org, name] = f.id.split('/'); return modelRow('hf://' + f.id, name ? org : '', name || org, `${f.id}, ${count(f.downloads)} downloads a month`, f.gated ? ', gated' : '', html`<td class="num">${f.params > 0 && params(f.params)}</td><td class="num">${f.weights > 0 && html`<span title="Weights, an estimate">≈ ${gib(f.weights)}</span>`}</td>`,
       f.fits !== null && html`<span class="dot ${f.fits ? 'good' : 'none'}" title="${f.fits ? f.parallel > 1 ? `Fits on ${f.parallel} GPUs` : 'Fits' : 'Does not fit'}"></span>`); })}
-    ${S.searchError ? html`<tr><td colspan="4" class="job-error">${S.searchError}</td></tr>` : S.next ? html`<tr><td colspan="4"><button type="button" class="plain" data-act="more">More</button></td></tr>` : !S.found.length && S.searched && !$('found').closest('.busy') && html`<tr><td colspan="4" class="muted">Nothing found</td></tr>`}`);
+    ${S.searchError ? html`<tr><td colspan="4" class="job-error">${S.searchError}</td></tr>` : S.next ? html`<tr><td colspan="4"><button type="button" class="plain" data-act="more">More</button></td></tr>` : !S.found.length && S.searched && !$('found').closest('.busy') && html`<tr><td colspan="4" class="muted">${S.fits ? 'Nothing that fits' : 'Nothing found'}</td></tr>`}`);
 }
 let inspecting = 0;
 async function inspect(source) {
@@ -711,6 +711,7 @@ const acts = {
   'host-range': d => { S.range = d.to; drawGPUs(); return readHistory(); },
   ask: (d, b) => ask(b.closest('.item')),
   author: d => { S.author = S.author === d.to ? '' : d.to; drawFound(); return search(); },
+  'only-fits': () => { S.fits = !S.fits; localStorage.fits = S.fits ? 1 : ''; drawFound(); return search(); },
   'all-types': () => { S.all = !S.all; drawFound(); return search(); },
   more: moreFound,
   'copy-command': (d, b) => copy(d.command, b),

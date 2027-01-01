@@ -19,7 +19,9 @@ type Query struct {
 	Author string // an organization or a user, "" for all
 	// All keeps what vLLM does not generate text with: embeddings, speech,
 	// GGUF files, adapters.
-	All    bool
+	All bool
+	// Keep, when set, drops the models it refuses before a page is counted.
+	Keep   func(Found) bool
 	Cursor string // Page.Next of the page before
 }
 
@@ -56,8 +58,8 @@ func (c *Client) Search(ctx context.Context, q Query) (Page, error) {
 			return Page{}, err
 		}
 		for _, r := range rows {
-			if q.All || r.generates() {
-				out.Models = append(out.Models, r.found())
+			if f := r.found(); (q.All || r.generates()) && (q.Keep == nil || q.Keep(f)) {
+				out.Models = append(out.Models, f)
 			}
 		}
 		if out.Next = next; next == "" || len(out.Models) >= pageRows {

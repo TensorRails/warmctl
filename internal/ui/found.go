@@ -20,15 +20,20 @@ type HubModel struct {
 }
 
 // searchHub answers ?q= and ?author= with a page of models, ?cursor= with
-// the one after it; ?all=1 leaves in what vLLM does not generate text with.
+// the one after it; ?all=1 leaves in what vLLM does not generate text with,
+// ?fits=1 takes out what is not known to fit this host.
 func (s *Server) searchHub(w http.ResponseWriter, r *http.Request) error {
 	v := r.URL.Query()
-	page, err := s.hub().Search(r.Context(), hf.Query{Text: strings.TrimSpace(v.Get("q")), Author: v.Get("author"),
-		All: v.Get("all") != "", Cursor: v.Get("cursor")})
+	gpus, _ := s.b.GPUs(r.Context())
+	q := hf.Query{Text: strings.TrimSpace(v.Get("q")), Author: v.Get("author"),
+		All: v.Get("all") != "", Cursor: v.Get("cursor")}
+	if v.Get("fits") != "" {
+		q.Keep = func(m hf.Found) bool { return m.Weights > 0 && len(gpus) > 0 && Fit(m.Weights, 0, gpus).Fits }
+	}
+	page, err := s.hub().Search(r.Context(), q)
 	if err != nil {
 		return refuse(http.StatusBadGateway, "%v", err)
 	}
-	gpus, _ := s.b.GPUs(r.Context())
 	rows := make([]HubModel, len(page.Models))
 	for i, m := range page.Models {
 		rows[i].Found = m

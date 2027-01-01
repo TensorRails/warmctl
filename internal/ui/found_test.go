@@ -36,6 +36,9 @@ func TestHubCatalog(t *testing.T) {
 	if a, b := got.Models[0], got.Models[1]; a.Fits == nil || !*a.Fits || b.Fits == nil || *b.Fits {
 		t.Errorf("%+v", got.Models)
 	}
+	if call(t, s, "GET", "/api/hf/search?q=x&fits=1", "", &got); len(got.Models) != 1 || got.Models[0].ID != "q/small" {
+		t.Errorf("only what fits: %+v", got.Models)
+	}
 	for name, want := range map[string]int{"q": 200, "svg": 404, "nobody": 404, "..%2fx": 400} {
 		if code := call(t, s, "GET", "/api/hf/avatar/"+name, "", nil); code != want {
 			t.Errorf("avatar of %s: HTTP %d, want %d", name, code, want)

@@ -229,7 +229,10 @@ tbody tr:hover { background: var(--row); }
 #searchForm input, #dirForm input { width: 100%; }
 .makers { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 20px var(--s3); }
 .chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 10px; font-size: 12.5px; }
-.chip:last-child { margin-left: auto; padding-left: 12px; }
+.chip.end { margin-left: auto; }
+.chip:last-child { padding-left: 12px; }
+.chip .dot { width: 8px; height: 8px; }
+.chip[aria-pressed="true"] .dot { color: var(--lime); }
 .chip[aria-pressed="true"] { border-color: transparent; color: #fff; background: linear-gradient(#0a0b0d, #0a0b0d) padding-box, linear-gradient(100deg, var(--lime), var(--violet)) border-box; }
 .logo { position: relative; display: inline-grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; color: var(--ink); font-size: 15px; font-weight: 600; line-height: 1; opacity: .85; }
 .chip .logo { width: 16px; height: 16px; color: inherit; font-size: 12px; }
@@ -380,7 +383,7 @@ dialog::backdrop { background: rgba(0,0,0,.55); }
   .env-pill { display: none; }
   .hf-list .c-params { width: 50px; }
   .hf-list .c-size { width: 84px; }
-  .chip:last-child { margin-left: 0; }
+  .chip.end { margin-left: 0; }
 }
 @media (prefers-reduced-transparency: reduce) { .glass { background: var(--raised); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }

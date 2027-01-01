@@ -36,9 +36,10 @@ the internet shows the link alone.
 
 The catalog in Build starts with the models that the registry has a snapshot of for
 this GPU, which need no build, and searches all of Hugging Face. It lists the models
-that generate text from safetensors; **All types** adds the rest. The size and the
-green dot of a row are estimates from the number of parameters: open the model for
-the size of its files. That a model fits does not mean that vLLM supports it.
+that generate text from safetensors; **All types** adds the rest, **Fits** leaves
+only those that fit this host. The size and the green dot of a row are estimates
+from the number of parameters: open the model for the size of its files. That a
+model fits does not mean that vLLM supports it.
 
 When no GPU is free, Serve and Build ask whether to take the place of the model
 that runs. It goes on serving while the new one downloads, and stops after that.

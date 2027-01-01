@@ -39,6 +39,11 @@ func TestSearch(t *testing.T) {
 	if p, err = c.Search(context.Background(), Query{Text: "x", All: true, Cursor: "c=2"}); err != nil || len(p.Models) != 4 || asked[0] != "c=2|downloads|" {
 		t.Errorf("all: %+v, %v, asked %q", p, err, asked)
 	}
+	// What Keep drops does not fill a page: the next one is asked.
+	asked = nil
+	if p, err = c.Search(context.Background(), Query{Keep: func(f Found) bool { return f.Weights > 1e3 }}); err != nil || len(p.Models) != 0 || len(asked) != 2 {
+		t.Errorf("none kept: %+v, %v, asked %q", p, err, asked)
+	}
 }
 
 func TestAvatar(t *testing.T) {
