@@ -195,6 +195,7 @@ type Server struct {
 	host    cached[Host]
 	catalog cached[[]CatalogRow]
 	stars   cached[int]
+	avatars map[string]*cached[[]byte]
 	history history
 }
 
@@ -264,6 +265,7 @@ func (s *Server) routes() {
 		"GET /api/history":                s.getHistory,
 		"GET /api/instances/{id}/log":     s.engineLog,
 		"GET /api/hf/search":              s.searchHub,
+		"GET /api/hf/avatar/{name}":       s.getAvatar,
 		"GET /api/model":                  s.inspectModel,
 		"POST /api/hf/token":              s.setHubToken,
 	} {

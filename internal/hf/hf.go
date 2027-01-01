@@ -190,36 +190,6 @@ func (c *Client) Config(ctx context.Context, m Model) (map[string]any, error) {
 	return nil, nil
 }
 
-// Found is one model of a search.
-type Found struct {
-	ID        string   `json:"id"`
-	Downloads int64    `json:"downloads"`
-	Gated     bool     `json:"gated"`
-	Tags      []string `json:"-"`
-}
-
-// Search lists the most downloaded models matching text that vLLM may load:
-// those with safetensors.
-func (c *Client) Search(ctx context.Context, text string, limit int) ([]Found, error) {
-	query := url.Values{"search": {text}, "sort": {"downloads"}, "direction": {"-1"}, "filter": {"safetensors"},
-		"limit": {fmt.Sprint(limit)}, "expand[]": {"gated", "downloads", "tags"}}
-	var rows []struct {
-		ID        string          `json:"id"`
-		Downloads int64           `json:"downloads"`
-		Gated     json.RawMessage `json:"gated"`
-		Tags      []string        `json:"tags"`
-	}
-	if err := c.json(ctx, "the search", "/api/models?"+query.Encode(), &rows); err != nil {
-		return nil, err
-	}
-	out := make([]Found, len(rows))
-	for i, r := range rows {
-		gated := len(r.Gated) > 0 && string(r.Gated) != "false" && string(r.Gated) != "null"
-		out[i] = Found{ID: r.ID, Downloads: r.Downloads, Gated: gated, Tags: r.Tags}
-	}
-	return out, nil
-}
-
 // maxJSON bounds an answer: a repository of thousands of files stays below.
 const maxJSON = 32 << 20
 

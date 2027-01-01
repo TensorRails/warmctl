@@ -34,6 +34,12 @@ they start when the console does.
 The star count in the corner comes from GitHub, asked once an hour; a host without
 the internet shows the link alone.
 
+The catalog in Build starts with the models that the registry has a snapshot of for
+this GPU, which need no build, and searches all of Hugging Face. It lists the models
+that generate text from safetensors; **All types** adds the rest. The size and the
+green dot of a row are estimates from the number of parameters: open the model for
+the size of its files. That a model fits does not mean that vLLM supports it.
+
 A model that Hugging Face gates needs a token: `HF_TOKEN` or the host's `hf`
 login, or one typed into the console, which keeps it in memory alone.
 

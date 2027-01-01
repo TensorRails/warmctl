@@ -8,6 +8,7 @@
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 <script defer src="charts.js"></script>
+<script defer src="glyphs.js"></script>
 <script defer src="app.js"></script>
 <script defer src="wave.js"></script>
 </head>
@@ -65,10 +66,11 @@
     <section class="panel">
       <div class="bar">
         <div class="seg" id="source"><button type="button" data-act="source" data-to="hub">Hugging Face</button><button type="button" data-act="source" data-to="dir">On disk</button></div>
-        <form id="searchForm"><input name="q" type="search" value="Qwen3" aria-label="Search Hugging Face" placeholder="org/model" spellcheck="false"></form>
+        <form id="searchForm"><input name="q" type="search" aria-label="Search Hugging Face" placeholder="Search Hugging Face" autocomplete="off" spellcheck="false"></form>
         <form id="dirForm" hidden><input id="dirInput" name="dir" aria-label="Model directory on this host" placeholder="/models/my-llama" spellcheck="false"></form>
       </div>
-      <div class="hf-split" id="split"><div class="hf-list"><table><tbody id="found"></tbody></table></div><div class="pad stack" id="detail"></div></div>
+      <div id="chips" class="makers"></div>
+      <div class="hf-split" id="split"><div class="hf-list"><table><colgroup><col><col class="c-params"><col class="c-size"><col class="c-fits"></colgroup><tbody id="found"></tbody></table></div><div class="pad stack" id="detail"></div></div>
     </section>
     <form id="buildForm" class="panel pad stack">
       <div class="fields four">

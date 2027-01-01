@@ -3,7 +3,7 @@
 // shows is polled from the API, and every button runs a warmctl command.
 
 const $ = id => document.getElementById(id);
-const S = { host: null, live: null, storage: null, catalog: null, model: null, source: 'hub', range: '15m', filter: 'fits', found: [], view: 'serve' };
+const S = { host: null, live: null, storage: null, catalog: null, model: null, source: 'hub', range: '15m', filter: 'fits', found: [], next: '', author: '', all: false, view: 'serve' };
 
 // ── HTML ────────────────────────────────────────────────────────────────
 class Raw { constructor(s) { this.s = s; } }
@@ -57,6 +57,7 @@ const gib = n => n >= 2 ** 30 * 100 ? (n / 2 ** 30).toFixed(0) + ' GiB' : n >= 2
 const span = s => s < 60 ? s.toFixed(1) + ' s' : s < 3600 ? `${Math.floor(s / 60)} min ${Math.floor(s % 60)} s` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 86400)} d ${Math.floor(s % 86400 / 3600)} h`;
 const millis = s => s ? s < 1 ? (s * 1000).toFixed(s < .1 ? 1 : 0) + ' ms' : s.toFixed(2) + ' s' : '–';
 const count = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n));
+const params = n => n >= 1e12 ? (n / 1e12).toFixed(1) + 'T' : n >= 1e9 ? (n / 1e9).toFixed(n < 1e10 ? 1 : 0) + 'B' : (n / 1e6).toFixed(0) + 'M';
 const short = name => name.replace(/^NVIDIA /, '').replace(/ Blackwell.*$/, '');
 const port = listen => listen.slice(listen.lastIndexOf(':') + 1);
 const open = listen => /^(0\.0\.0\.0|\[::\]|):/.test(listen);
@@ -371,21 +372,56 @@ function confirmSheet(title, about, verb, fn) {
 }
 
 // ── Build ───────────────────────────────────────────────────────────────
-async function search(q) {
-  q = q.trim().replace(/^hf:\/\//, '').replace(/^https:\/\/huggingface\.co\//, '').replace(/\/$/, '');
-  if (!q) return;
-  put($('found'), html`<tr><td colspan="2" class="muted">Searching…</td></tr>`);
-  if (/^[\w.-]+\/[\w.-]+$/.test(q)) inspect('hf://' + q);
-  try { S.found = await api('hf/search?q=' + encodeURIComponent(q)); } catch (e) { put($('found'), html`<tr><td colspan="2" class="job-error">${e.message}</td></tr>`); return; }
+// The registry names its models without their makers.
+const makers = [[/^qw/, 'Qwen'], [/^deepseek/, 'deepseek-ai'], [/^gemma/, 'google'], [/^gpt-oss/, 'openai'], [/^llama/, 'meta-llama'], [/^(mi|de|magi)stral|^ministral/, 'mistralai'],
+  [/^glm/, 'zai-org'], [/^kimi/, 'moonshotai'], [/^minimax/, 'MiniMaxAI'], [/nemotron/, 'nvidia'], [/^t-(lite|pro)/, 't-tech'], [/^yandexgpt/, 'yandex']];
+const makerOf = model => makers.find(([re]) => re.test(model))?.[1] || '';
+const chips = { Qwen: 'Qwen', 'deepseek-ai': 'DeepSeek', google: 'Google', openai: 'OpenAI', 'meta-llama': 'Meta', mistralai: 'Mistral' };
+const typed = () => $('searchForm').elements.q.value.trim().replace(/^hf:\/\//, '').replace(/^https:\/\/huggingface\.co\//, '').replace(/\/$/, '');
+
+let searching = 0;
+async function search(more) {
+  const mine = ++searching, list = $('found').closest('.hf-list');
+  const ask = new URLSearchParams({ q: typed(), author: S.author, all: S.all ? 1 : '', cursor: more ? S.next : '' });
+  S.searched = true; list.classList.add('busy');
+  let r;
+  try { r = await api('hf/search?' + ask); } catch (e) { r = { models: [], next: '', error: e.message }; }
+  if (mine !== searching) return;
+  const had = new Set(more ? S.found.map(f => f.id) : []);
+  S.found = [...more ? S.found : [], ...r.models.filter(f => !had.has(f.id))]; S.next = r.next; S.searchError = r.error;
+  list.classList.remove('busy');
+  if (!more) list.scrollTop = 0;
   drawFound();
 }
+const moreFound = () => { if (S.next && S.source === 'hub' && !$('found').closest('.busy')) search(true); };
+let typing;
+$('searchForm').addEventListener('input', e => {
+  clearTimeout(typing);
+  typing = setTimeout(search, 300);
+  drawFound();
+  if (e.inputType === 'insertFromPaste') inspectTyped();
+});
+$('found').closest('.hf-list').addEventListener('scroll', e => { const l = e.target; if (l.scrollHeight - l.scrollTop - l.clientHeight < 300) moreFound(); });
+// inspectTyped opens a model named in full, whatever the search makes of it.
+function inspectTyped() { const q = typed(); if (/^[\w.-]+\/[\w.-]+$/.test(q)) inspect('hf://' + q); }
+
+const modelRow = (source, org, name, about, note, side, dot) => html`<tr class="${S.model?.source === source && 'on'}" data-act="inspect" data-source="${source}"><td><div class="who">${logo(org, name)}<div><button class="link-btn" title="${about}">${name}</button><small>${org}${note}</small></div></div></td>
+  ${side}<td class="fits">${dot}</td></tr>`;
 function drawFound() {
+  $('chips').hidden = S.source === 'dir';
+  put($('chips'), html`${Object.entries(chips).map(([org, name]) => html`<button type="button" class="chip" data-act="author" data-to="${org}" aria-pressed="${S.author === org}">${logo(org, name)}${name}</button>`)}<button type="button" class="chip" data-act="all-types" aria-pressed="${S.all}" title="Also embeddings, speech and GGUF">All types</button>`);
   if (S.source === 'dir') {
     const have = (S.storage?.models || []).filter(m => m.complete);
-    put($('found'), have.map(m => html`<tr class="${S.model?.source === m.dir && 'on'}" data-act="inspect" data-source="${m.dir}"><td><button class="link-btn" title="${m.dir}">${m.repo}</button></td><td class="num">${gib(m.bytes)}</td></tr>`));
+    put($('found'), have.length ? have.map(m => { const [org, name] = m.repo.includes('/') ? m.repo.split('/') : ['', m.repo]; return modelRow(m.dir, org, name, m.dir, '', html`<td class="num"></td><td class="num">${gib(m.bytes)}</td>`, ''); }) : html`<tr><td class="muted">No model on this host</td></tr>`);
     return;
   }
-  put($('found'), S.found.length ? S.found.map(f => html`<tr class="${S.model?.source === 'hf://' + f.id && 'on'}" data-act="inspect" data-source="hf://${f.id}"><td><button class="link-btn" title="${f.id}">${f.id}</button>${f.gated && html` <small>gated</small>`}</td><td class="num">${count(f.downloads)}</td></tr>`) : html`<tr><td colspan="2" class="muted">No model with safetensors matches</td></tr>`);
+  const q = typed().toLowerCase().split('/').pop();
+  const ready = (S.catalog?.rows || []).filter(r => r.fits && (!S.author || makerOf(r.model) === S.author) && `${r.title} ${r.model}`.toLowerCase().includes(q));
+  put($('found'), html`${ready.length > 0 && html`<tr class="group"><td colspan="4">Ready, no build</td></tr>${ready.map(r => html`<tr><td><div class="who">${logo(makerOf(r.model), r.title || r.model)}<div><strong title="${r.model}, ${r.license}">${r.title || r.model}</strong><small>${makerOf(r.model)}</small></div></div></td><td class="num">${r.gib.toFixed(0)} GiB</td>
+      <td colspan="2" class="num"><button class="go" data-act="${r.gated && !r.accepted ? 'serve-sheet' : 'serve'}" data-go="serve" data-source="${r.model}" data-license="${r.gated && !r.accepted && r.license}">Serve</button></td></tr>`)}<tr class="group"><td colspan="4">${typed() || S.author ? 'Hugging Face' : 'Trending'}</td></tr>`}
+    ${S.found.map(f => { const [org, name] = f.id.split('/'); return modelRow('hf://' + f.id, name ? org : '', name || org, `${f.id}, ${count(f.downloads)} downloads a month`, f.gated ? ', gated' : '', html`<td class="num">${f.params > 0 && params(f.params)}</td><td class="num">${f.weights > 0 && html`<span title="Weights, an estimate">≈ ${gib(f.weights)}</span>`}</td>`,
+      f.fits !== null && html`<span class="dot ${f.fits ? 'good' : 'none'}" title="${f.fits ? f.parallel > 1 ? `Fits on ${f.parallel} GPUs` : 'Fits' : 'Does not fit'}"></span>`); })}
+    ${S.searchError ? html`<tr><td colspan="4" class="job-error">${S.searchError}</td></tr>` : S.next ? html`<tr><td colspan="4"><button type="button" class="plain" data-act="more">More</button></td></tr>` : !S.found.length && S.searched && !$('found').closest('.busy') && html`<tr><td colspan="4" class="muted">Nothing found</td></tr>`}`);
 }
 let inspecting = 0;
 async function inspect(source) {
@@ -411,7 +447,8 @@ function drawModel() {
   if (m.error) return put(el, html`<div class="note bad"><span>${m.error}</span></div>`);
   const c = m.config, p = m.plan;
   const fact = (name, value) => value ? html`<div><span>${name}</span><strong>${value}</strong></div>` : '';
-  put(el, html`<h3 title="${m.local || m.commit}">${m.repo}</h3>
+  const [org, name] = m.repo.includes('/') ? m.repo.split('/') : ['', m.repo];
+  put(el, html`<div class="who big">${logo(org, name)}<div><h3 title="${m.local || m.commit}">${name}</h3><small>${org ? html`<a href="https://huggingface.co/${m.repo}" target="_blank" rel="noopener noreferrer">${org} ↗</a>` : m.local}</small></div></div>
     ${m.needs_token && html`<div class="note bad">${m.refusal}${tokenForm(false)}</div>`}
     ${m.bytes > 0 && html`<div class="facts">${fact(m.local ? 'On disk' : 'Download', gib(m.bytes))}${fact('Context', c.context && count(c.context))}${fact('Weights', c.quantization || c.dtype)}</div>
     <div class="fit"><div><strong>${p.fits ? p.parallel > 1 ? `Needs ${p.parallel} GPUs` : 'Fits' : 'Does not fit'}</strong>${p.have > 0 && html`<span title="Weights and the engine, an estimate">${gib(p.need)} / ${gib(p.have)}${p.parallel > 1 ? ' each' : ''}</span>`}</div>
@@ -579,7 +616,7 @@ function draw() {
   drawJobs();
   if (S.view === 'serve') drawServe();
   if (S.view === 'storage' || S.view === 'build') drawStorage();
-  if (S.view === 'build' && S.model && !S.model.loading) buildNotes();
+  if (S.view === 'build') { drawFound(); if (S.model && !S.model.loading) buildNotes(); }
   if (S.view === 'host') { drawHost(); drawGPUs(); }
 }
 function route() {
@@ -588,7 +625,7 @@ function route() {
   S.view = ['serve', 'build', 'storage', 'host'].includes(to) ? to : 'serve';
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-' + S.view; });
   document.querySelectorAll('nav a').forEach(a => a.hash === '#' + S.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  if (S.view === 'build' && !S.found.length && !S.model) { search($('searchForm').elements.q.value); drawModel(); buildPreview(); }
+  if (S.view === 'build' && !S.searched) { search(); drawModel(); buildPreview(); }
   draw();
   if (S.live) readHistory().catch(() => {});
 }
@@ -615,7 +652,7 @@ const acts = {
   'sheet-close': () => $('sheet').close(),
   'serve-sheet': d => serveSheet(d.source, d.license),
   'token-sheet': tokenSheet,
-  serve: async d => { const j = await run({ kind: 'up', source: d.source }); notice(`Starting ${j.title}`); },
+  serve: async d => { const j = await run({ kind: 'up', source: d.source }); notice(`Starting ${j.title}`); if (d.go) location.hash = d.go; },
   stop: d => confirmSheet(`Stop ${d.id}?`, 'Requests in flight finish first.', 'Stop', async () => { await api(`instances/${encodeURIComponent(d.id)}/stop`, {}); await poll(); }),
   cancel: async d => { await api(`jobs/${d.id}/cancel`, {}); await poll(); },
   dismiss: async d => { await api(`jobs/${d.id}/dismiss`, {}); await poll(); },
@@ -626,6 +663,9 @@ const acts = {
   range: (d, b) => { const el = b.closest('.item'); el.range = d.to; put(b.parentElement, rangeButtons(d.to, 'range')); drawMetrics(el, el.querySelector('[data-pane=metrics]')); },
   'host-range': d => { S.range = d.to; drawGPUs(); return readHistory(); },
   ask: (d, b) => ask(b.closest('.item')),
+  author: d => { S.author = S.author === d.to ? '' : d.to; drawFound(); return search(); },
+  'all-types': () => { S.all = !S.all; drawFound(); return search(); },
+  more: moreFound,
   'copy-command': (d, b) => copy(d.command, b),
   'copy-near': (d, b) => copy(b.parentElement.querySelector('code, pre').textContent, b),
   source: d => setSource(d.to),
@@ -654,7 +694,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target;
-  if (f.id === 'searchForm') search(f.elements.q.value);
+  if (f.id === 'searchForm') { clearTimeout(typing); search(); inspectTyped(); }
   if (f.id === 'dirForm') inspect(f.elements.dir.value.trim());
   if (f.id === 'buildForm') {
     $('buildButton').disabled = true;

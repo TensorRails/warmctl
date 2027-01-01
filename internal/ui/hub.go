@@ -44,14 +44,6 @@ func (s *Server) setHubToken(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, map[string]string{"hf_token": s.hfFrom})
 }
 
-func (s *Server) searchHub(w http.ResponseWriter, r *http.Request) error {
-	found, err := s.hub().Search(r.Context(), strings.TrimSpace(r.URL.Query().Get("q")), 30)
-	if err != nil {
-		return refuse(http.StatusBadGateway, "%v", err)
-	}
-	return writeJSON(w, orEmpty(found))
-}
-
 // Inspection is a model before a build: what there is to download, what
 // it says of itself and how it fits this host.
 type Inspection struct {
