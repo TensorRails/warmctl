@@ -177,14 +177,33 @@ func (r *restore) start(ctx context.Context) error {
 	return nil
 }
 
+// readAhead starts the prefetch: the disk reads while Docker starts the
+// receiver and the restore steps run, and CRIU and the weights reload then
+// read memory. A pull in progress leaves what it writes in memory itself.
+func (r *restore) readAhead(ctx context.Context) {
+	if r.o.Arrival != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	r.prefetch = cancel
+	r.pf = &prefetchStats{start: time.Now()}
+	go Prefetch(ctx, r.snapshot, r.m, r.pf)
+}
+
 func (r *restore) launch(ctx context.Context) error {
 	if r.o.InPlace {
-		return r.pod.start(ctx)
+		if err := r.pod.start(ctx); err != nil {
+			return err
+		}
+		r.readAhead(ctx)
+		return nil
 	}
 	spec, err := r.spec()
 	if err != nil {
 		return err
 	}
+	// After spec, which copies driver files out of the snapshot.
+	r.readAhead(ctx)
 	// While a pull is written to a slow disk, Docker syncs before it answers.
 	stop := r.p.Track(func() progress.Status {
 		return progress.Status{Text: "waiting for Docker to start the receiver"}
@@ -203,15 +222,6 @@ func (r *restore) launch(ctx context.Context) error {
 func (r *restore) processes(ctx context.Context) error {
 	var installed, restored struct {
 		Seconds float64 `json:"seconds"`
-	}
-	// The CRIU images and then the weights are read ahead in parallel while
-	// the restore steps run; CRIU and the weights reload then read memory.
-	// A pull in progress leaves what it writes in memory itself.
-	if r.o.Arrival == nil {
-		pctx, cancel := context.WithCancel(context.Background())
-		r.prefetch = cancel
-		r.pf = &prefetchStats{start: time.Now()}
-		go Prefetch(pctx, r.snapshot, r.m, r.pf)
 	}
 	if err := r.c.Step(ctx, "install-fs", nil, &installed); err != nil {
 		return err
