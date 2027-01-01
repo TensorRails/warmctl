@@ -11,6 +11,8 @@
 - `qwen4-35b-a3b-rtx6000` and `gpt-oss-20b-rtx6000`: both models on one RTX PRO
   6000 with 128K context. `qwen38-27b-l40s-tp1`: Qwen3.8-27B FP8 on one L40S
   with 32K context.
+- The public catalog adds `qwen35-4b`, `gemma4-e4b` and `qwen35-9b` on one L40S:
+  64K context, text only. Their profiles are `*-l40s-tp1`.
 - Profiles on the default image no longer pass `--mamba-cache-mode`, which vLLM
   v0.36.0 dropped: `build` of the Qwen3.6, Qwen3.8, Nemotron 3.5 and GLM-5.3
   Flash profiles failed with "unrecognized arguments".

@@ -41,6 +41,18 @@ models:
     title: Nemotron 3.5 Lightning 30B-A3B FP8
     license: OpenMDW-1.1
     description: Mamba MoE, one GPU.
+  - name: qwen35-4b
+    title: Qwen3.5-4B
+    license: Apache-2.0
+    description: Hybrid dense, one small GPU.
+  - name: gemma4-e4b
+    title: Gemma 4 E4B
+    license: Apache-2.0
+    description: Dense, one small GPU.
+  - name: qwen35-9b
+    title: Qwen3.5-9B
+    license: Apache-2.0
+    description: Hybrid dense, one GPU.
   - name: qwen3-8b
     title: Qwen3-8B
     license: Apache-2.0
