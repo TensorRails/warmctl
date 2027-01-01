@@ -48,6 +48,19 @@ warmctl push /snaps/my-llama ghcr.io/you/my-llama
 warmctl up ghcr.io/you/my-llama
 ```
 
+## Demo: GLM-5.3-Flash on 8×H200
+
+<p align="center">
+  <a href="https://warmctl.io/#demo"><img src="docs/assets/glm53-8xh200.gif" width="100%" alt="Terminal recording: the page cache is dropped, warmctl up restores the 380 GiB GLM-5.3-Flash snapshot on 8×H200 from a shared file system, serves after 40.0 s and answers a question"></a>
+</p>
+
+A cold `warmctl up`: the 380 GiB snapshot is on a shared file system, nothing of
+it is in memory, and the engine serves after **40 s**. On the same machine vLLM
+needed ~850 s to get ready while we built the snapshot. `warmctl up` plays in real
+time; only the wait for the page cache to drop is cut. [Watch it with a pause
+button](https://warmctl.io/#demo), or play
+[the recording](docs/demo/glm53-8xh200.cast) with `asciinema play`.
+
 ## Measured
 
 `warmctl up` to serving, snapshot in page cache, against a vLLM cold start
