@@ -8,6 +8,8 @@
   readers on a local disk (32 elsewhere, as before; `WARMCTL_PREFETCH_WORKERS`
   overrides), reads the `fs/` trees first, and through Docker starts before the
   receiver does.
+- `gemma4-26b-a4b-rtx6000`: Gemma 4 26B-A4B on one RTX PRO 6000 with 64K context,
+  text only. The public catalog has the snapshot.
 
 ## v2.0.0-beta.27 — 2027-01-01
 
