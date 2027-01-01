@@ -194,6 +194,7 @@ type Server struct {
 	hfFrom  string // "host" or "console"
 	host    cached[Host]
 	catalog cached[[]CatalogRow]
+	stars   cached[int]
 	history history
 }
 
@@ -243,6 +244,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/login", s.login)
 	for pattern, fn := range map[string]func(http.ResponseWriter, *http.Request) error{
 		"GET /api/host":                   s.getHost,
+		"GET /api/stars":                  s.getStars,
 		"GET /api/live":                   s.getLive,
 		"GET /api/storage":                s.getStorage,
 		"GET /api/catalog":                s.getCatalog,

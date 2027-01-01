@@ -564,6 +564,7 @@ async function refresh(fresh) {
   await Promise.all([
     api('host' + some).then(h => { S.host = h; draw(); }),
     api('storage').then(s => { S.storage = s; draw(); }),
+    api('stars').then(({ stars: n }) => { $('stars').hidden = !n; $('stars').textContent = count(n); $('github').setAttribute('aria-label', `warmctl on GitHub${n ? ', ' + plural(n, 'star') : ''}`); }),
     api('catalog' + some).then(c => { S.catalog = c; draw(); }),
   ].map(p => p.catch(e => notice(e.message, true))));
 }

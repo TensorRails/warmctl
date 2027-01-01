@@ -31,6 +31,9 @@ started keeps serving without it.
 The charts are samples taken every 5 s and kept for 6 h in the console's memory:
 they start when the console does.
 
+The star count in the corner comes from GitHub, asked once an hour; a host without
+the internet shows the link alone.
+
 A model that Hugging Face gates needs a token: `HF_TOKEN` or the host's `hf`
 login, or one typed into the console, which keeps it in memory alone.
 
