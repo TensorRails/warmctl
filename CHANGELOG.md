@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The public catalog drops `qwen36-35b-a3b`, `qwen36-27b`, `qwen3-30b-a3b` and
+  `qwen3-32b`, and their snapshots are gone from the registry. Use
+  `qwen4-35b-a3b` (H200) or `qwen38-27b` (H100, H200, RTX PRO 6000); the profiles
+  stay for `warmctl build`.
 - `qwen4-35b-a3b-h200-tp1` and `qwen38-27b-h100-tp1`: profiles for
   Qwen4-35B-A3B FP8 on one H200 and Qwen3.8-27B FP8 on one H100.
 - Profiles on the default image no longer pass `--mamba-cache-mode`, which vLLM

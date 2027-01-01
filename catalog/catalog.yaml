@@ -25,14 +25,6 @@ models:
     title: Qwen3-Coder-30B-A3B-Instruct FP8
     license: Apache-2.0
     description: Coding MoE with tool calls, one GPU.
-  - name: qwen36-35b-a3b
-    title: Qwen3.6-35B-A3B FP8
-    license: Apache-2.0
-    description: Hybrid MoE, one GPU.
-  - name: qwen36-27b
-    title: Qwen3.6-27B FP8
-    license: Apache-2.0
-    description: Hybrid dense, one GPU.
   - name: gemma4-26b-a4b
     title: Gemma 4 26B-A4B
     license: Apache-2.0
@@ -49,14 +41,6 @@ models:
     title: Nemotron 3.5 Lightning 30B-A3B FP8
     license: OpenMDW-1.1
     description: Mamba MoE, one GPU.
-  - name: qwen3-30b-a3b
-    title: Qwen3-30B-A3B-Instruct-2507
-    license: Apache-2.0
-    description: MoE, one GPU.
-  - name: qwen3-32b
-    title: Qwen3-32B
-    license: Apache-2.0
-    description: Dense, one H200.
   - name: qwen3-8b
     title: Qwen3-8B
     license: Apache-2.0
