@@ -10,6 +10,11 @@
   receiver does.
 - `gemma4-26b-a4b-rtx6000`: Gemma 4 26B-A4B on one RTX PRO 6000 with 64K context,
   text only. The public catalog has the snapshot.
+- `up DIR` reads a snapshot on a virtiofs share directly when the share fills
+  the page cache, instead of copying it to the local disk first. Gemma 4 26B-A4B
+  (56 GiB) from a Nebius shared file system with a cold page cache is healthy in
+  18 s, was 38 s. Other FUSE mounts are copied as before. A copy an earlier `up`
+  left in `<state>/staged` is no longer used for such a share and can be removed.
 
 ## v2.0.0-beta.27 — 2027-01-01
 

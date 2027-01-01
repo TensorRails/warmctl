@@ -198,7 +198,8 @@ volume (MooseFS over FUSE in EU-NL-1, VAST NFS in CA-MTL-1). These mounts can li
 and page-cache reuse. The parallel DMTCP reader improves local raw-image restoration; network staging
 still handles remote throughput and independent compressed frames.
 
-So `up` from a FUSE directory, or from any snapshot stored encoded, stages a local copy (`restore.Stage`):
+So `up` from a FUSE directory, or from any snapshot stored encoded, stages a local copy (`restore.Stage`).
+A virtiofs share that fills the page cache is read directly instead, as NFS is. The copy:
 
 - **Many reads at once.** 32 workers, 64 MiB ranges or one frame each. One reader gets 0.11 GiB/s from a
   Global Volume; 16 or more get its ceiling of about 0.5 GiB/s per pod.

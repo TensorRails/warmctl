@@ -178,17 +178,23 @@ func (r *restore) read(ctx context.Context) error {
 	}
 	r.p.Printf("snapshot %s: profile %s, %d ranks, %.2f GiB", r.m.ID, r.m.Profile.ID, r.m.Launch.Ranks,
 		float64(r.m.Bytes())/(1<<30))
-	if onFUSE(r.snapshot) || r.m.Encoded() {
+	if r.m.Encoded() {
 		return r.stage(ctx)
+	}
+	if onFUSE(r.snapshot) {
+		if !directVirtiofs(r.snapshot, r.m.Files) {
+			return r.stage(ctx)
+		}
+		r.p.Printf("virtiofs share keeps the page cache: restoring from %s without a local copy", r.snapshot)
 	}
 	return nil
 }
 
-// stage restores a snapshot on a FUSE file system, or one stored encoded,
-// from a local copy that Stage makes while the restore runs: the copy is the
-// restore's Arrival, as a pull is, so the process restore starts once its
-// files are in and the weights keep coming. A complete copy from an earlier
-// up is reused.
+// stage restores a snapshot on a FUSE file system that directVirtiofs does not
+// take, or one stored encoded, from a local copy that Stage makes while the
+// restore runs: the copy is the restore's Arrival, as a pull is, so the process
+// restore starts once its files are in and the weights keep coming. A complete
+// copy from an earlier up is reused.
 func (r *restore) stage(ctx context.Context) error {
 	if err := run.CheckID(r.m.ID); err != nil {
 		return fmt.Errorf("snapshot id: %w", err)

@@ -57,8 +57,16 @@ cache: /mnt/shared/warmctl
 
 `up NAME` and `pull NAME` try the cache, then each mirror, then the registry.
 A snapshot downloaded from a registry is copied into the cache, so the next
-node reads it at file system speed. The restore itself always runs from local
-disk: a snapshot read from a virtiofs share restored in 63 s instead of 14 s.
+node reads it at file system speed. The restore itself then runs from local
+disk.
+
+`up DIR` takes a snapshot directory on a share too. It reads NFS directly, and
+virtiofs when the share fills the page cache, which `up` tests on a file of the
+snapshot. From any other FUSE mount, such as an S3 bucket, it restores from a
+copy it makes in the state directory meanwhile. A share faster than the local
+disk is worth reading directly: Gemma 4 26B-A4B (56 GiB) from a Nebius shared
+file system took 18 s with a cold page cache, and 38 s through a copy on a
+2 GiB/s disk.
 
 `up` does not wait for the whole download. It pulls the CRIU images and the
 runtime trees first and the weights last, and restores the processes and the
