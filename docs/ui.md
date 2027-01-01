@@ -1,0 +1,71 @@
+# The web console
+
+`warmctl ui` serves a console of one host: serve snapshots and try them, build a
+Hugging Face model into a snapshot, manage the disk, check the host.
+
+```sh
+sudo warmctl ui
+```
+
+It prints an address and a token, and listens on `127.0.0.1:8088`. From another
+machine, open a tunnel and go to http://127.0.0.1:8088:
+
+```sh
+ssh -N -L 8088:127.0.0.1:8088 root@gpu-host
+```
+
+## What its buttons do
+
+Every button runs a `warmctl` command of the same binary; **Copy command** gives
+it to you. The jobs are processes of their own, with their logs in
+`<state>/ui/jobs`: restart the console and it finds them again, and an engine it
+started keeps serving without it.
+
+| Section | Commands |
+|---|---|
+| Serve | `up`, `down`; a prompt with its time to first token and tokens per second; the engine's metrics, log and snippets for clients |
+| Build | `build hf://ORG/MODEL` or `build DIR`, with `--push`; before it starts, whether the model fits, on how many GPUs, and whether the snapshot would restore on other hosts |
+| Storage | `pull`, `push`, `mirror`, `verify`, `compress`, `gc`, and deleting snapshots and models |
+| Host | `doctor` with one command for all its fixes, the GPUs, the registry |
+
+The charts are samples taken every 5 s and kept for 6 h in the console's memory:
+they start when the console does.
+
+A model that Hugging Face gates needs a token: `HF_TOKEN` or the host's `hf`
+login, or one typed into the console, which keeps it in memory alone.
+
+## Access
+
+Whoever has the token runs containers as root on this host. It is in
+`<state>/ui/token`, readable by root; delete the file and restart the console for
+a new one. Scripts send it as `Authorization: Bearer TOKEN`, and `X-Warmctl: 1`
+with every `POST`.
+
+To open the console to a network, give it a certificate. Without one the token
+crosses the network in the clear:
+
+```sh
+sudo warmctl ui --listen 0.0.0.0:8088 --tls-cert cert.pem --tls-key key.pem
+```
+
+The token guards the console, not the engines. An engine served on `0.0.0.0`
+answers whoever reaches its port.
+
+## As a service
+
+`KillMode=process` is what lets the engines and the jobs outlive a restart of the
+console; without it systemd kills them too.
+
+```ini
+# /etc/systemd/system/warmctl-ui.service
+[Unit]
+After=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/warmctl ui
+Restart=on-failure
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
+```

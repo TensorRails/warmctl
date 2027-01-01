@@ -23,6 +23,11 @@ type GPU struct {
 	PCIBusID  string `json:"pci_bus_id"`
 	MemoryMiB int64  `json:"memory_mib"`
 	Driver    string `json:"driver"`
+	// UsedMiB is the memory in use when it was read, Util the percentage of
+	// the last moment it computed, Watts what it drew; NVML only.
+	UsedMiB int64 `json:"used_mib,omitempty"`
+	Util    int   `json:"util,omitempty"`
+	Watts   int   `json:"watts,omitempty"`
 	// Fabric is true when NVML reports an active NVLink fabric on this GPU
 	// (NVML_GPU_FABRIC_STATE_COMPLETED with status OK, e.g. an HGX host
 	// running nvidia-fabricmanager).

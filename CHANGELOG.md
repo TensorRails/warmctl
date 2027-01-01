@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl ui` serves a web console of the host: serve snapshots and try them,
+  build a Hugging Face model with one button, pull, push, verify and clean up, with
+  charts of the engines and the GPUs. Its jobs and engines outlive it.
+  See [docs/ui.md](docs/ui.md).
+- `build` and `pull` take `hf://ORG/MODEL[@REVISION]`. `HF_TOKEN` or the host's `hf`
+  login opens gated models.
+- `build --push DESTINATION` pushes the snapshot once it is built.
+- `gc --dry-run` says how much it would free, `verify` shows its progress, and
+  `compress` lists its copy among the host's snapshots.
+
 ## v2.0.0-beta.28 — 2027-01-01
 
 - `up` from a local disk with a cold page cache is a third faster: Gemma 4

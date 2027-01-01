@@ -231,3 +231,28 @@ func TestOpenTerminal(t *testing.T) {
 		t.Fatal("a file or a buffer was taken for a terminal")
 	}
 }
+
+// A feed has a line for a task at once and each second after, marked as one.
+func TestFeed(t *testing.T) {
+	var mu sync.Mutex
+	var out bytes.Buffer
+	p := New(writer(func(b []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return out.Write(b) }), Feed)
+	stop := p.Track(func() Status { return Status{Phase: "download", Text: "1 of 2", Done: 1, Total: 2} })
+	time.Sleep(3 * pollEvery)
+	stop()
+	p.Printf("over")
+	mu.Lock()
+	defer mu.Unlock()
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	var task, event Event
+	if len(lines) != 2 || json.Unmarshal([]byte(lines[0]), &task) != nil || json.Unmarshal([]byte(lines[1]), &event) != nil {
+		t.Fatalf("lines %q", lines)
+	}
+	if !task.Task || task.Done != 1 || task.Total != 2 || task.Event != "1 of 2" || event.Task || event.Event != "over" {
+		t.Errorf("%+v, %+v", task, event)
+	}
+}
+
+type writer func([]byte) (int, error)
+
+func (w writer) Write(b []byte) (int, error) { return w(b) }

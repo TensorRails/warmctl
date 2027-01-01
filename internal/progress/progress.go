@@ -18,6 +18,9 @@ const (
 	Auto  = "auto"
 	Plain = "plain"
 	JSONL = "jsonl"
+	// Feed is JSONL for a program that draws the tasks itself, warmctl ui: a
+	// line for every task each second, with how far it is.
+	Feed = "feed"
 )
 
 // pollEvery is how often tasks are looked at, and drawn on a terminal.
@@ -29,6 +32,7 @@ const (
 	firstEvery = 5 * time.Second
 	settle     = 30 * time.Second
 	laterEvery = 30 * time.Second
+	feedEvery  = time.Second
 )
 
 // Status is how far a task is.
@@ -113,6 +117,9 @@ func (p *Log) Close() {
 func (p *Log) Track(status func() Status) (stop func()) {
 	now := time.Now()
 	t := &task{status: status, started: now, next: now.Add(firstEvery), phase: status().Phase}
+	if p.format == Feed {
+		t.next = now
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.tasks = append(p.tasks, t)
@@ -164,18 +171,40 @@ func (p *Log) report(now time.Time) {
 		if now.Sub(t.started) >= settle {
 			every = laterEvery
 		}
+		if p.format == Feed {
+			every = feedEvery
+		}
 		t.phase, t.next = s.Phase, now.Add(every)
+		if p.format == Feed {
+			p.json(Event{Seconds: p.Elapsed(), Event: s.Text, Task: true, Phase: s.Phase, Done: s.Done, Total: s.Total})
+			continue
+		}
 		p.event(s.Text)
 	}
 }
 
+// Event is a line of the JSONL and Feed formats. Task marks how far a task
+// is, which only Feed writes so.
+type Event struct {
+	Seconds float64 `json:"seconds"`
+	Event   string  `json:"event"`
+	Task    bool    `json:"task,omitempty"`
+	Phase   string  `json:"phase,omitempty"`
+	Done    int64   `json:"done,omitempty"`
+	Total   int64   `json:"total,omitempty"`
+}
+
 func (p *Log) event(msg string) {
-	if p.format == JSONL {
-		raw, _ := json.Marshal(map[string]any{"seconds": p.Elapsed(), "event": msg})
-		p.line(string(raw))
+	if p.format == JSONL || p.format == Feed {
+		p.json(Event{Seconds: p.Elapsed(), Event: msg})
 		return
 	}
 	p.line(p.stamp() + msg)
+}
+
+func (p *Log) json(e Event) {
+	raw, _ := json.Marshal(e)
+	p.line(string(raw))
 }
 
 func (p *Log) stamp() string { return fmt.Sprintf("[%7.1fs] ", p.Elapsed()) }

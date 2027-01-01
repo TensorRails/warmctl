@@ -18,6 +18,7 @@ usage: warmctl <command> [flags]
                 zstd frames, for network storage (as build --compress)
   gc            remove blobs no recorded snapshot uses
   doctor        check this host
+  ui            serve the web console: all of the above in a browser
   hardware      list the GPU models snapshots support and mark this host's
   profile       inspect profiles: list, check, show ID, argv ID
   agent         container side of build and up (internal)

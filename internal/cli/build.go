@@ -30,18 +30,20 @@ type buildArgs struct {
 	image      string
 	dirs, sets list
 	print      bool
+	push       string
 }
 
 func registerBuild(fs *flag.FlagSet, a *buildArgs, o *snapshot.Options) (mode func() (string, error)) {
 	fs.StringVar(&a.profile, "profile", "", "profile id or YAML file: the same as the argument")
 	fs.StringVar(&a.image, "image", "", "engine Docker image, pinned by digest (name@sha256:… or local sha256:…)")
 	fs.Var(&a.dirs, "profile-dir", "extra directory of profile YAML files (repeatable)")
-	fs.StringVar(&o.ModelDir, "model-dir", "", "model directory on this host, for a profile")
+	fs.StringVar(&o.ModelDir, "model-dir", "", "model directory on this host, or hf://ORG/MODEL, for a profile")
 	fs.StringVar(&o.GPUs, "gpus", "", "GPU indices, e.g. 0-7 (default: the first free GPUs of a model the profile lists)")
 	fs.StringVar(&o.Output, "output", "", "snapshot directory to create (default: <state>/snapshots/<profile id>)")
 	fs.StringVar(&o.ID, "id", "", "run id (default: the output's name)")
 	fs.Var(&a.sets, "set", "profile override vllm.<flag>=<value>, env.<NAME>=<value> or ipc=<mode> (repeatable)")
 	fs.BoolVar(&a.print, "print-profile", false, "print the profile as YAML, with the flags given applied, and exit")
+	fs.StringVar(&a.push, "push", "", "push the snapshot once it is built: NAME, oci://REGISTRY/REPO[:TAG] or dir:PATH")
 	fs.Int64Var(&o.PartBytes, "part-bytes", 1<<30, "size of a weights part")
 	fs.DurationVar(&o.ReadyTimeout, "ready-timeout", 90*time.Minute, "how long the engine may take to load")
 	fs.StringVar(&o.Cuinterpose, "cuinterpose", "", "cuInterpose build directory (default: cuinterpose/ next to warmctl)")
@@ -60,6 +62,8 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	var a buildArgs
 	var o snapshot.Options
 	mode := registerBuild(fs, &a, &o)
+	var of ociFlags
+	of.register(fs)
 	args, vllmFlags := cutFlags(args)
 	what, err := parse(fs, args)
 	if err != nil {
@@ -71,6 +75,15 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	}
 	if err := errors.Join(c.check(),
 		oneOf("backend", o.Backend, host.BackendAuto, host.BackendCRIU, host.BackendDMTCP)); err != nil {
+		return err
+	}
+	to, err := pushTarget(a.push, o.Compress)
+	if err != nil {
+		return err
+	}
+	o.CPUTest, o.Progress = c.cpuTest, progress.New(stdout, c.progress)
+	defer o.Progress.Close()
+	if err := fetchModel(ctx, &what, &a, &o, c.state); err != nil {
 		return err
 	}
 	if o.Profile, err = a.load(ctx, what, &o.ModelDir, vllmFlags); err != nil {
@@ -88,9 +101,7 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 	}
 	o.ProfileDirs, o.StateDir, o.DockerSocket = a.dirs, c.state, c.dockerSock
 	o.CRIU, o.CUDACheckpoint, o.NoVerify, o.Threads, o.Version = c.criu, c.helper, c.noVerify, c.threads, version
-	o.CPUTest, o.CUDABackend, o.DMTCP = c.cpuTest, c.cudaBackend, c.dmtcp
-	o.Progress = progress.New(stdout, c.progress)
-	defer o.Progress.Close()
+	o.CUDABackend, o.DMTCP = c.cudaBackend, c.dmtcp
 	if o.InPlace {
 		if err := prepareInPlace(ctx, &o); err != nil {
 			return err
@@ -104,9 +115,7 @@ func runBuild(ctx context.Context, args []string, stdout io.Writer, version stri
 		return err
 	}
 	_ = recordSnapshot(c.state, o.Output)
-	o.Progress.Printf("snapshot completed: %s", snapshot.Describe(m))
-	o.Progress.Printf("serve it: warmctl up %s", quoted(o.Output))
-	return nil
+	return finishBuild(ctx, o, m, to, of)
 }
 
 // cutFlags splits build's arguments at "--": what follows is vLLM's.
@@ -129,7 +138,7 @@ func (a *buildArgs) load(ctx context.Context, what string, modelDir *string, vll
 		what = a.profile
 	}
 	if what == "" {
-		return p, usagef("build needs a model directory or a profile")
+		return p, usagef("build needs a model directory, hf://ORG/MODEL or a profile")
 	}
 	var err error
 	if info, statErr := os.Stat(what); isPath(what) && statErr == nil && info.IsDir() {
@@ -276,11 +285,19 @@ func placeBuild(ctx context.Context, o *snapshot.Options, where string, c common
 	if o.Output, err = filepath.Abs(o.Output); err != nil {
 		return err
 	}
-	if _, err := os.Stat(o.Output); err == nil {
-		return fmt.Errorf("%s already exists: remove it, or choose another directory with --output", o.Output)
+	if err := newOutput(o.Output); err != nil {
+		return err
 	}
 	if o.ID == "" {
 		o.ID = filepath.Base(o.Output)
+	}
+	return nil
+}
+
+// newOutput refuses an output directory that exists.
+func newOutput(dir string) error {
+	if _, err := os.Stat(dir); err == nil {
+		return fmt.Errorf("%s already exists: remove it, or choose another directory with --output", dir)
 	}
 	return nil
 }

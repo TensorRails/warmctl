@@ -17,6 +17,7 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/config"
 	"github.com/TensorRails/warmctl/v2/internal/dmtcp"
 	"github.com/TensorRails/warmctl/v2/internal/docker"
+	"github.com/TensorRails/warmctl/v2/internal/hf"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
 	"github.com/TensorRails/warmctl/v2/internal/progress"
@@ -74,7 +75,12 @@ func runPush(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	defer p.Close()
 	o := f.options(p)
 	o.ChunkSize, o.PieceSize = size, pieceSize
-	repo, tag, err := oci.Open(ctx, reference(pos[1], cfg), o)
+	return pushSnapshot(ctx, pos[0], reference(pos[1], cfg), o)
+}
+
+// pushSnapshot uploads the snapshot in dir to ref.
+func pushSnapshot(ctx context.Context, dir, ref string, o oci.Options) error {
+	repo, tag, err := oci.Open(ctx, ref, o)
 	if err != nil {
 		return err
 	}
@@ -83,18 +89,18 @@ func runPush(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	var m manifest.Manifest
 	indexed := tag == ""
 	if indexed {
-		if m, err = manifest.Read(filepath.Join(pos[0], "manifest.json")); err != nil {
+		if m, err = manifest.Read(filepath.Join(dir, "manifest.json")); err != nil {
 			return err
 		}
 		tag = oci.PlatformTag(m)
 	}
-	desc, err := oci.Push(ctx, repo, pos[0], tag, o)
+	desc, err := oci.Push(ctx, repo, dir, tag, o)
 	if err != nil || !indexed {
 		return err
 	}
 	n, err := oci.AddToIndex(ctx, repo, desc, m, tag)
 	if err == nil {
-		p.Printf("%s:%s is tagged %s, which lists %d platforms", repoName(reference(pos[1], cfg)), tag, oci.IndexTag, n)
+		o.Log("%s:%s is tagged %s, which lists %d platforms", repoName(ref), tag, oci.IndexTag, n)
 	}
 	return err
 }
@@ -145,7 +151,8 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	var format string
 	checkProgress := progressFlag(fs, &format)
 	state := fs.String("state-dir", DefaultState, "state directory (blob store)")
-	output := fs.String("output", "", "snapshot directory to create (default: <state>/pulled/<digest>)")
+	output := fs.String("output", "", "directory to create (default: <state>/pulled/<digest>, "+
+		"for a Hugging Face model <state>/models/ORG/NAME)")
 	mode := modeFlags(fs, "restore", "where the snapshot will restore, as up's --mode: of an index's "+
 		"entries, one this host can restore that way (auto, host or in-place)")
 	sock := fs.String("docker", docker.DefaultSocket, "Docker socket")
@@ -166,8 +173,17 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	if len(pos) == 1 && hf.IsRef(pos[0]) {
+		p := progress.New(stderr, format)
+		defer p.Close()
+		dir, err := pullModel(ctx, pos[0], *output, *state, p)
+		if err == nil {
+			fmt.Fprintln(stdout, dir)
+		}
+		return err
+	}
 	if len(pos) != 1 || reference(pos[0], cfg) == "" {
-		return usagef("pull needs one NAME[:TAG], oci://REGISTRY/REPO[:TAG] or dir:PATH")
+		return usagef("pull needs one NAME[:TAG], oci://REGISTRY/REPO[:TAG], dir:PATH or hf://ORG/MODEL")
 	}
 	fits, err := hostFits(ctx, where, *sock, tools)
 	if err != nil {

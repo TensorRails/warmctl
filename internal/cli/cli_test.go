@@ -18,7 +18,7 @@ func TestAliases(t *testing.T) {
 		names []string
 		want  string
 	}{
-		{[]string{"build", "snapshot", "bake"}, "build needs a model directory or a profile"},
+		{[]string{"build", "snapshot", "bake"}, "build needs a model directory, hf://ORG/MODEL or a profile"},
 		{[]string{"up", "restore"}, "up needs a snapshot"},
 		{[]string{"down", "stop"}, "down needs an instance id"},
 	} {
@@ -150,7 +150,7 @@ func TestRefusedArguments(t *testing.T) {
 		"up " + dir + " --mode pod":         "want auto, host or in-place",
 		"up a b":                            `unexpected argument "b"`,
 		"up a --in-place --mode host":       "contradict",
-		"build":                             "a model directory or a profile",
+		"build":                             "a model directory, hf://ORG/MODEL or a profile",
 		"build a b":                         `unexpected argument "b"`,
 		"build a --profile b":               "give one",
 		"build qwen3-8b-h100-tp1":           "hf download Qwen/Qwen3-8B --revision b968826d9c46dd6066d109eabc6255188de91218 --local-dir /models/qwen3-8b",

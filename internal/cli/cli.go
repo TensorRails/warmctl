@@ -34,6 +34,7 @@ const usage = `usage: warmctl <command> [flags]
                 zstd frames, for network storage (as build --compress)
   gc            remove blobs no recorded snapshot uses
   doctor        check this host
+  ui            serve the web console: all of the above in a browser
   hardware      list the GPU models snapshots support and mark this host's
   profile       inspect profiles: list, check, show ID, argv ID
   agent         container side of build and up (internal)
@@ -57,7 +58,7 @@ func canonical(name string) string {
 
 // commandNames are the names a user may type, aliases left out.
 func commandNames() []string {
-	names := []string{"build", "profile", "version", "help"}
+	names := []string{"build", "profile", "ui", "version", "help"}
 	for name := range commands {
 		if aliases[name] == "" {
 			names = append(names, name)
@@ -107,6 +108,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		err = host.RunPeerProbe(args[1:], stdout)
 	case "build", "snapshot", "bake":
 		err = runBuild(ctx, args[1:], stdout, version)
+	case "ui":
+		err = runUI(ctx, args[1:], stdout, version)
 	case "help", "-h", "--help":
 		if len(args) > 1 && args[1] != "help" && !strings.HasPrefix(args[1], "-") {
 			return Run(ctx, []string{args[1], "--help"}, stdout, stderr, version)

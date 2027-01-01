@@ -1,0 +1,28 @@
+exit 0
+--- stdout
+Serve the web console of this host: check it, build a model of Hugging Face into a snapshot,
+serve snapshots, try them and manage the disk. Its buttons run these same commands, and the
+instances it starts outlive it.
+
+Usage:
+  warmctl ui [flags]
+
+Examples:
+  sudo warmctl ui
+  sudo warmctl ui --listen 0.0.0.0:8088 --tls-cert cert.pem --tls-key key.pem
+
+Flags:
+  --listen string
+        address of the console; 0.0.0.0:8088 opens it to the network, where it wants the
+        token that ui prints (default 127.0.0.1:8088)
+  --tls-cert string
+        serve HTTPS with this certificate (PEM); needs --tls-key
+  --tls-key string
+        private key of --tls-cert
+
+Other flags:
+  --docker string
+        Docker socket (default /var/run/docker.sock)
+  --state-dir string
+        state directory (default /var/lib/warmctl)
+--- stderr
