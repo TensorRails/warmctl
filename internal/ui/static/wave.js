@@ -1,38 +1,30 @@
 'use strict';
-// The backdrop: the rings of the icon, grown over the page. They breathe out
-// slowly and are never quite round.
+// The backdrop: a few soft lights that drift into each other very slowly.
 {
   const canvas = document.getElementById('wave'), g = canvas.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
-  const gap = 17, points = 90;
+  const lime = '205,245,60', violet = '126,104,255';
+  // Where a light rests, how wide it is, how strong, and its own pace.
+  const lights = [[.06, .1, .42, lime, .8, .050], [.4, -.12, .46, violet, 1, .041], [.74, .16, .36, violet, .7, .057], [1, -.02, .44, lime, .75, .046]];
   let W, H, last = -1e3;
   const paint = ms => {
     const t = ms / 1000, light = document.documentElement.dataset.theme === 'light';
     g.clearRect(0, 0, W, H);
-    const cx = W * (.8 + .02 * Math.sin(t * .05)), cy = H * (.3 + .03 * Math.cos(t * .06)), far = Math.hypot(Math.max(cx, W - cx), H);
-    const lime = light ? '#b9dc10' : '#dcff4a', turn = t * .04, reach = Math.max(W, H) * .7;
-    const ink = g.createLinearGradient(cx - Math.cos(turn) * reach, cy - Math.sin(turn) * reach, cx + Math.cos(turn) * reach, cy + Math.sin(turn) * reach);
-    ink.addColorStop(0, lime); ink.addColorStop(.5, '#8f7dff'); ink.addColorStop(1, lime);
-    g.strokeStyle = ink;
-    g.lineWidth = 1.2;
-    // A ring is born in the middle as the last one leaves the page.
-    for (let i = t * .12 % 1; i * gap < far; i++) {
-      const n = i - t * .12, size = i * gap, glow = .5 + .5 * Math.sin(n * .42);
-      g.globalAlpha = (light ? .5 : .26) * (.25 + .75 * glow) * Math.min(1, i / 3) * (1 - .6 * size / far);
-      g.beginPath();
-      for (let p = 0; p < points; p++) {
-        const a = p / points * 2 * Math.PI;
-        const r = size * (1 + .07 * Math.sin(2 * a + t * .05 + size * .004) + .035 * Math.sin(3 * a - t * .04 + size * .007));
-        g.lineTo(cx + r * Math.cos(a), cy + r * Math.sin(a));
-      }
-      g.closePath();
-      g.stroke();
-    }
+    const wide = Math.max(W, 700);
+    lights.forEach(([x, y, size, color, power, pace], i) => {
+      const a = t * pace * 2 + i * 1.9, r = wide * size * (1 + .12 * Math.sin(a * .8));
+      const cx = W * (x + .1 * Math.sin(a)), cy = H * (y + .16 * Math.cos(a * .7));
+      const ink = g.createRadialGradient(cx, cy, 0, cx, cy, r);
+      // A bell curve: a straight fade would show its edge.
+      for (let k = 0; k <= 8; k++) ink.addColorStop(k / 8, `rgba(${color},${((light ? .3 : .2) * power * Math.cos(k / 16 * Math.PI) ** 2 * (1 - k / 8)).toFixed(4)})`);
+      g.fillStyle = ink;
+      g.fillRect(0, 0, W, H);
+    });
   };
   const size = () => {
-    const r = Math.min(devicePixelRatio || 1, 1.5);
     W = innerWidth; H = Math.min(innerHeight, 640);
-    canvas.width = W * r; canvas.height = H * r;
-    g.setTransform(r, 0, 0, r, 0, 0);
+    // Nothing in it is sharp, so half the pixels are enough.
+    canvas.width = W / 2; canvas.height = H / 2;
+    g.setTransform(.5, 0, 0, .5, 0, 0);
     paint(last > 0 ? last : 0);
   };
   const frame = ms => {
