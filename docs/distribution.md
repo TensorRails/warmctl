@@ -34,7 +34,7 @@ do not fit, `--json` prints JSON.
 ```
 MODEL               PLATFORM          SIZE     STATUS  LICENSE
 gpt-oss-120b        2xh100-80gb-sxm   81 GiB   ready   Apache-2.0
-qwen36-35b-a3b      1xh100-80gb-sxm   43 GiB   pulled  Apache-2.0
+qwen38-27b          1xh100-80gb-sxm   35 GiB   pulled  Apache-2.0
 ```
 
 The list is the artifact `<namespace>/catalog:latest`, published from
