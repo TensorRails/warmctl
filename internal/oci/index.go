@@ -172,6 +172,16 @@ func readIndex(ctx context.Context, target oras.ReadOnlyTarget) (ocispec.Index, 
 	return idx, json.Unmarshal(raw, &idx)
 }
 
+// Preferred says whether Choose takes the index entry e over other when the
+// host can restore both: CRIU's before DMTCP's, then the newer.
+func Preferred(e, other ocispec.Descriptor) bool {
+	if b, o := entryBackend(e), entryBackend(other); b != o {
+		return b == manifest.BackendCRIU
+	}
+	// RFC 3339 in UTC sorts as text.
+	return e.Annotations[ocispec.AnnotationCreated] > other.Annotations[ocispec.AnnotationCreated]
+}
+
 // Choose returns the tag of the snapshot ref stands for: ref itself when it
 // names a snapshot, or, when it names an index, an entry whose manifest.json
 // check accepts (nil accepts any): CRIU's where the host takes both, and of
@@ -195,7 +205,7 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 		return "", err
 	}
 	var why []string
-	chosen, backend, created := "", "", ""
+	var chosen *ocispec.Descriptor
 	for _, e := range idx.Manifests {
 		tag := e.Annotations[ocispec.AnnotationRefName]
 		_, _, m, _, err := resolve(ctx, target, tag)
@@ -206,15 +216,12 @@ func Choose(ctx context.Context, target oras.ReadOnlyTarget, ref string, check f
 			why = append(why, fmt.Sprintf("%s: %v", tag, err))
 			continue
 		}
-		// RFC 3339 in UTC sorts as text.
-		b, at := entryBackend(e), e.Annotations[ocispec.AnnotationCreated]
-		criu := b == manifest.BackendCRIU
-		if chosen == "" || (criu && backend != manifest.BackendCRIU) || (b == backend && at > created) {
-			chosen, backend, created = tag, b, at
+		if chosen == nil || Preferred(e, *chosen) {
+			chosen = &e
 		}
 	}
-	if chosen != "" {
-		return chosen, nil
+	if chosen != nil {
+		return chosen.Annotations[ocispec.AnnotationRefName], nil
 	}
 	if len(why) == 0 {
 		return "", fmt.Errorf("oci: %s lists no snapshots", ref)
