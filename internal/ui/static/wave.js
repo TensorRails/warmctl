@@ -1,30 +1,34 @@
 'use strict';
-// The backdrop: a few soft lights that drift into each other very slowly.
+// The backdrop: a ribbon of strands that turns very slowly.
 {
   const canvas = document.getElementById('wave'), g = canvas.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
-  const lime = '205,245,60', violet = '126,104,255';
-  // Where a light rests, how wide it is, how strong, and its own pace.
-  const lights = [[.06, .1, .42, lime, .8, .050], [.4, -.12, .46, violet, 1, .041], [.74, .16, .36, violet, .7, .057], [1, -.02, .44, lime, .75, .046]];
+  const strands = 54, points = 64;
   let W, H, last = -1e3;
   const paint = ms => {
     const t = ms / 1000, light = document.documentElement.dataset.theme === 'light';
     g.clearRect(0, 0, W, H);
-    const wide = Math.max(W, 700);
-    lights.forEach(([x, y, size, color, power, pace], i) => {
-      const a = t * pace * 2 + i * 1.9, r = wide * size * (1 + .12 * Math.sin(a * .8));
-      const cx = W * (x + .1 * Math.sin(a)), cy = H * (y + .16 * Math.cos(a * .7));
-      const ink = g.createRadialGradient(cx, cy, 0, cx, cy, r);
-      // A bell curve: a straight fade would show its edge.
-      for (let k = 0; k <= 8; k++) ink.addColorStop(k / 8, `rgba(${color},${((light ? .3 : .2) * power * Math.cos(k / 16 * Math.PI) ** 2 * (1 - k / 8)).toFixed(4)})`);
-      g.fillStyle = ink;
-      g.fillRect(0, 0, W, H);
-    });
+    const ink = g.createLinearGradient(0, 0, W, 0), at = .5 + .22 * Math.sin(t * .07);
+    ink.addColorStop(0, light ? '#cdf02e' : '#dcff4a');
+    ink.addColorStop(at, '#8f7dff');
+    ink.addColorStop(1, light ? '#cdf02e' : '#dcff4a');
+    g.strokeStyle = ink;
+    g.lineWidth = 1.2;
+    for (let i = 0; i < strands; i++) {
+      const k = i / (strands - 1) * 2 - 1;
+      g.globalAlpha = (light ? .42 : .2) * (1 - .55 * k * k);
+      g.beginPath();
+      for (let p = 0; p < points; p++) {
+        const x = p / (points - 1), twist = Math.cos(x * 4.4 + t * .09 + k * .25);
+        g.lineTo(x * W, H * (.44 + .1 * Math.sin(x * 3.2 - t * .06) + .36 * k * twist));
+      }
+      g.stroke();
+    }
   };
   const size = () => {
+    const r = Math.min(devicePixelRatio || 1, 1.5);
     W = innerWidth; H = Math.min(innerHeight, 640);
-    // Nothing in it is sharp, so half the pixels are enough.
-    canvas.width = W / 2; canvas.height = H / 2;
-    g.setTransform(.5, 0, 0, .5, 0, 0);
+    canvas.width = W * r; canvas.height = H * r;
+    g.setTransform(r, 0, 0, r, 0, 0);
     paint(last > 0 ? last : 0);
   };
   const frame = ms => {
