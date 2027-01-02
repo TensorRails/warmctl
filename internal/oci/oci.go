@@ -378,6 +378,7 @@ func newDownloader(ctx context.Context, target oras.Target, s store.Store, dir s
 		s:         s,
 		direct:    st.direct,
 		networkFS: isNetworkFS(fsPath),
+		directIO:  useDirectIO(fsPath) && o.Arrivals == nil,
 		dir:       dir,
 		arrivals:  o.Arrivals,
 		got:       got,
@@ -533,6 +534,7 @@ type downloader struct {
 	s         store.Store
 	direct    bool
 	networkFS bool
+	directIO  bool
 	dir       string
 	arrivals  *Arrivals
 	got       *tally
@@ -860,10 +862,7 @@ func (dl *downloader) prepareAssembly(f manifest.File) (*assembly, bool, error) 
 		dst = filepath.Join(dl.s.Blobs(), ".assemble-"+f.SHA256)
 		journal = dst + ".pieces"
 	}
-	// Use O_DIRECT on network shares when not streaming into a live restore so
-	// large files bypass exclusive buffered inode locks and dirty page buildup.
-	directIO := dl.networkFS && dl.arrivals == nil
-	a := newLazyAssembly(dst, journal, !dl.direct, directIO, dl.dirs, f)
+	a := newLazyAssembly(dst, journal, !dl.direct, dl.directIO, dl.dirs, f)
 	dl.asms = append(dl.asms, a)
 	return a, true, nil
 }

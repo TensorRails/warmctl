@@ -8,11 +8,12 @@
     resumable `DIR.pull` staging directory, avoiding root-disk exhaustion,
     cross-device copies and leftover hidden blob stores, and cutting metadata
     RPCs in half.
-  - Piece-assembled files on network and virtiofs shares use `O_DIRECT` writes
-    (when not streaming into `warmctl up`) and proportional per-file
-    interleaving so large CRIU files bypass exclusive buffered inode locks
-    (828 MB/s vs 184 MB/s on one file in Nebius `eu-south1`) and finish
-    alongside weights instead of straggling at the tail.
+  - Piece-assembled files on FUSE/virtiofs shares use `O_DIRECT` writes (when
+    not streaming into `warmctl up`), and all pulls interleave pieces
+    proportionally across files so large CRIU files bypass exclusive buffered
+    inode locks (828 MB/s vs 184 MB/s on one file in Nebius `eu-south1`) and
+    finish alongside weights instead of straggling at the tail. Real NFS mounts
+    stay buffered in 4 MiB blocks to avoid per-RPC `FILE_SYNC` stalls.
   - Whole-file and bundled blob writes (`store.Write` / `WriteFile`) coalesce
     16 KiB TLS reads into pooled 4 MiB blocks, verify files under 4 MiB in
     memory before writing in one syscall with fd-based `fchmod`, and unpack

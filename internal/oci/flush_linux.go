@@ -35,13 +35,22 @@ func isNetworkFS(path string) bool {
 	return false
 }
 
-// openDirect opens an existing file for parallel O_DIRECT writes on a network
-// share, bypassing exclusive buffered inode locking and dirty page accumulation.
-// Returns nil when the file system does not support O_DIRECT.
+// openDirect opens an existing file for parallel O_DIRECT writes on a
+// FUSE/virtiofs share, bypassing exclusive buffered inode locking and dirty
+// page accumulation. NFS is intentionally excluded: Linux's NFS client turns
+// O_DIRECT into per-RPC FILE_SYNC writes that force an fsync per 1 MiB on sync
+// exports and crawl to single-digit MB/s.
 func openDirect(path string) *os.File {
 	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_DIRECT, 0)
 	if err != nil {
 		return nil
 	}
 	return f
+}
+
+// useDirectIO reports whether path is on a FUSE/virtiofs share where O_DIRECT
+// unlocks parallel per-file writes without per-RPC server fsync stalls.
+func useDirectIO(path string) bool {
+	var st unix.Statfs_t
+	return unix.Statfs(path, &st) == nil && int64(st.Type) == fuseSuperMagic
 }
