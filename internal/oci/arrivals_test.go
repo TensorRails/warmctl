@@ -97,7 +97,7 @@ func TestPullArrives(t *testing.T) {
 	defer cancel()
 	o := Options{PieceSize: 8, Concurrency: 3}
 	reg := twoRanks(t, o)
-	a := NewArrivals()
+	a := unhurried()
 	o.Arrivals = a
 	out := filepath.Join(t.TempDir(), "pulled", "a")
 	s := store.Store{Root: filepath.Join(t.TempDir(), "state")}
@@ -153,6 +153,95 @@ func TestPullArrives(t *testing.T) {
 	}
 }
 
+// A snapshot that fits in memory leaves the disk to the restore: the pull
+// brings the files the receiver starts with, holds the rest until the receiver
+// runs, and their sync, which ends the pull, until the engine is awake.
+func TestPullLeavesDiskToRestore(t *testing.T) {
+	defer func(f func() int64) { dirtyLimit = f }(dirtyLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	src := filepath.Join(t.TempDir(), "src")
+	snapshotFiles(t, src, map[string]testFile{
+		"adapter/warmctl_vllm/worker.py":  {"the adapter's code", manifest.RoleAdapter},
+		"criu/core-1.img":                 {"core", manifest.RoleCRIU},
+		"criu/pages-1.img":                {"0123456789abcdefghij-pages-data", manifest.RoleCRIU},
+		"weights/rank-000/part-00000.bin": {"weights-bytes-of-thirty-chars", manifest.RoleWeights},
+	})
+	reg := memory.New()
+	o := Options{PieceSize: 8, Concurrency: 4}
+	if _, err := Push(ctx, reg, src, "v1", o); err != nil {
+		t.Fatal(err)
+	}
+	start := func() (*Arrivals, string, chan error) {
+		a, out, done := NewArrivals(), filepath.Join(t.TempDir(), "pulled"), make(chan error, 1)
+		o.Arrivals = a
+		s := store.Store{Root: filepath.Join(t.TempDir(), "state")}
+		go func(o Options) {
+			_, err := Pull(ctx, reg, "v1", out, s, o)
+			done <- err
+		}(o)
+		<-a.Begun()
+		return a, out, done
+	}
+	soon := func(wait func(context.Context) error) error {
+		ctx, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer stop()
+		return wait(ctx)
+	}
+
+	dirtyLimit = func() int64 { return 1 << 30 }
+	a, out, done := start()
+	m := a.Manifest()
+	if err := a.Wait(ctx, paths(m.LaunchLane())); err != nil {
+		t.Fatal(err)
+	}
+	first := func(ctx context.Context) error { return a.Wait(ctx, paths(m.FirstLane())) }
+	if err := soon(first); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the pull went on before the receiver ran: %v", err)
+	}
+	a.ReceiverRuns()
+	a.ReceiverRuns() // the restore may say so twice
+	if err := a.Wait(ctx, paths(m.Files)); err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(t, out, m.Files)
+	if err := soon(a.Done); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the pull synced before the engine was awake: %v", err)
+	}
+	a.EngineAwake()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// The kernel writes a larger snapshot back all along: nothing waits.
+	dirtyLimit = func() int64 { return 10 }
+	_, out, done = start()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(t, out, m.Files)
+}
+
+func TestDirtyRoom(t *testing.T) {
+	for vmstat, want := range map[string]int64{
+		"nr_dirty 7\nnr_dirty_threshold 300\nnr_dirty_background_threshold 100\n": 200,
+		"nr_dirty 7\n": 0,
+		"":             0,
+	} {
+		if got := dirtyRoom(vmstat); got != want {
+			t.Errorf("dirtyRoom(%q) = %d, want %d", vmstat, got, want)
+		}
+	}
+}
+
+// unhurried are Arrivals of a pull that waits for no restore.
+func unhurried() *Arrivals {
+	a := NewArrivals()
+	a.ReceiverRuns()
+	a.EngineAwake()
+	return a
+}
+
 // A pull that fails after a restore started on it tells the restore,
 // removes the partial directory and leaves the pieces it checked for the
 // next pull.
@@ -164,7 +253,7 @@ func TestPullArrivalsFail(t *testing.T) {
 	o := Options{PieceSize: 8, Concurrency: 3}
 	reg := twoRanks(t, o)
 	reg.fail = true
-	a := NewArrivals()
+	a := unhurried()
 	o.Arrivals = a
 	out := filepath.Join(t.TempDir(), "pulled", "a")
 	s := store.Store{Root: filepath.Join(t.TempDir(), "state")}
@@ -187,7 +276,7 @@ func TestPullArrivalsFail(t *testing.T) {
 	}
 	reg.fail = false
 	close(reg.open)
-	a = NewArrivals()
+	a = unhurried()
 	o.Arrivals = a
 	m, err := Pull(ctx, reg, "v1", out, s, o)
 	if err != nil {
@@ -210,7 +299,7 @@ func TestPullArrivesShared(t *testing.T) {
 	if _, err := Pull(ctx, reg, "v1", first, s, o); err != nil {
 		t.Fatal(err)
 	}
-	a := NewArrivals()
+	a := unhurried()
 	o.Arrivals = a
 	out := filepath.Join(t.TempDir(), "second")
 	m, err := Pull(ctx, reg, "v1", out, s, o)

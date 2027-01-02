@@ -19,6 +19,17 @@ func flushRange(f *os.File, off, n int64) {
 	_ = unix.SyncFileRange(int(f.Fd()), off, n, unix.SYNC_FILE_RANGE_WRITE)
 }
 
+// mayStayDirty is how many bytes written to files the kernel leaves in memory
+// without slowing their writer down: halfway between the two thresholds of
+// balance_dirty_pages(), or 0 if it does not say.
+func mayStayDirty() int64 {
+	raw, err := os.ReadFile("/proc/vmstat")
+	if err != nil {
+		return 0
+	}
+	return dirtyRoom(string(raw)) * int64(os.Getpagesize())
+}
+
 // isNetworkFS reports whether path lives on a network or FUSE/virtiofs share,
 // where per-file fsync runs in parallel without serializing a local disk's
 // journal.

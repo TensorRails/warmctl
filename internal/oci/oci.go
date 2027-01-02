@@ -406,7 +406,8 @@ func newDownloader(ctx context.Context, target oras.Target, s store.Store, dir s
 func (dl *downloader) run(m manifest.Manifest, files []fileLayers, o Options) error {
 	defer dl.abort(o)
 	workers := o.pullWorkers()
-	jobs, err := dl.buildJobs(m, files, workers)
+	dl.restoreFirst(files)
+	jobs, launch, err := dl.buildJobs(m, files, workers)
 	if err != nil {
 		return err
 	}
@@ -421,10 +422,13 @@ func (dl *downloader) run(m manifest.Manifest, files []fileLayers, o Options) er
 		}
 	}
 	stop := meter(o, "pulled", dl.total, dl.got)
-	err = parallel(dl.ctx, len(jobs), workers, func(i int) error { return jobs[i]() })
+	err = dl.transfer(jobs, launch, workers)
 	stop()
 	if err != nil {
 		return err
+	}
+	if dl.s.Lazy {
+		dl.arrivals.engine.wait(dl.ctx, engineWait)
 	}
 	// What an earlier pull left may not be on disk either.
 	size, start := gib(dl.got.bytes+dl.resumed), time.Now()
@@ -440,6 +444,38 @@ func (dl *downloader) run(m manifest.Manifest, files []fileLayers, o Options) er
 	return nil
 }
 
+// restoreFirst decides whether the disk is the restore's until the engine is
+// awake. Writing the snapshot back meanwhile makes Docker, which syncs to start
+// the receiver, and CRIU, which reads the engine image, wait for most of the
+// download. So the files stay in memory, which the restore reads them from
+// anyway, if the kernel lets that many wait; of a larger snapshot it writes
+// back all along, and then the sooner the better.
+func (dl *downloader) restoreFirst(files []fileLayers) {
+	if dl.arrivals == nil || dl.networkFS {
+		return
+	}
+	var bytes int64
+	for _, fl := range files {
+		for _, l := range fl.layers {
+			bytes += l.Size
+		}
+	}
+	dl.s.Lazy = bytes <= dirtyLimit()
+}
+
+// transfer runs the jobs. When the restore goes first, it runs the first
+// launch of them by themselves, for the receiver to start on an idle disk.
+func (dl *downloader) transfer(jobs []func() error, launch, workers int) error {
+	if dl.s.Lazy && launch < len(jobs) {
+		if err := parallel(dl.ctx, launch, workers, func(i int) error { return jobs[i]() }); err != nil {
+			return err
+		}
+		dl.arrivals.receiver.wait(dl.ctx, receiverWait)
+		jobs = jobs[launch:]
+	}
+	return parallel(dl.ctx, len(jobs), workers, func(i int) error { return jobs[i]() })
+}
+
 type pendingPiece struct {
 	asm    *assembly
 	layers []ocispec.Descriptor
@@ -447,8 +483,10 @@ type pendingPiece struct {
 
 // buildJobs schedules transfers in tier order (preserving launch/first/weights
 // when Arrivals is set, or one tier otherwise), interleaving pieces across
-// distinct files and resuming any partial assemblies in parallel.
-func (dl *downloader) buildJobs(m manifest.Manifest, files []fileLayers, workers int) ([]func() error, error) {
+// distinct files and resuming any partial assemblies in parallel. The first
+// launch jobs bring the launch tier.
+func (dl *downloader) buildJobs(m manifest.Manifest, files []fileLayers, workers int) (
+	jobs []func() error, launch int, err error) {
 	var tiers map[string]int
 	if dl.arrivals != nil {
 		tiers = fileTiers(m)
@@ -470,7 +508,7 @@ func (dl *downloader) buildJobs(m manifest.Manifest, files []fileLayers, workers
 		a, ok, err := dl.prepareAssembly(fl.files[0])
 		if err != nil || !ok {
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			continue
 		}
@@ -481,7 +519,7 @@ func (dl *downloader) buildJobs(m manifest.Manifest, files []fileLayers, workers
 		}
 	}
 	if err := dl.resumeAssemblies(toResume, workers); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	return dl.assembleJobList(nonPiece, pieceLists, workers)
 }
@@ -501,23 +539,25 @@ func (dl *downloader) resumeAssemblies(toResume []pendingPiece, workers int) err
 }
 
 func (dl *downloader) assembleJobList(nonPiece [3][]func() error, pieceLists [3][]pendingPiece,
-	workers int) ([]func() error, error) {
-	var jobs []func() error
+	workers int) (jobs []func() error, launch int, err error) {
 	for tier := range nonPiece {
 		jobs = append(jobs, nonPiece[tier]...)
 		queues := make([][]func() error, 0, len(pieceLists[tier]))
 		for _, p := range pieceLists[tier] {
 			q, err := dl.pieceJobs(p.asm, p.layers)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if len(q) > 0 {
 				queues = append(queues, q)
 			}
 		}
 		jobs = append(jobs, interleave(queues, workers, dl.arrivals == nil)...)
+		if tier == 0 {
+			launch = len(jobs)
+		}
 	}
-	return jobs, nil
+	return jobs, launch, nil
 }
 
 // complete writes manifest.json, which makes dir a snapshot, and moves a
@@ -880,6 +920,7 @@ func (dl *downloader) prepareAssembly(f manifest.File) (*assembly, bool, error) 
 		journal = dst + ".pieces"
 	}
 	a := newLazyAssembly(dst, journal, !dl.direct, dl.directIO, dl.dirs, f)
+	a.lazy = dl.s.Lazy
 	dl.asms = append(dl.asms, a)
 	return a, true, nil
 }

@@ -84,6 +84,9 @@ type Arrival interface {
 	// Wait returns once every file of paths is in place, or with the error
 	// that ended the pull.
 	Wait(ctx context.Context, paths []string) error
+	// ReceiverRuns and EngineAwake tell the pull when it may have the disk.
+	ReceiverRuns()
+	EngineAwake()
 }
 
 type restore struct {
@@ -145,9 +148,11 @@ func Run(ctx context.Context, o Options) error {
 	for _, s := range steps {
 		if err := s.fn(ctx); err != nil {
 			r.diagnose()
+			r.freeDisk()
 			return fmt.Errorf("%s: %w", s.name, err)
 		}
 	}
+	r.freeDisk()
 	if !o.Serve {
 		r.c = nil
 		return nil

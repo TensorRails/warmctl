@@ -11,3 +11,5 @@ func isNetworkFS(string) bool { return false }
 func useDirectIO(string) bool { return false }
 
 func openDirect(string) *os.File { return nil }
+
+func mayStayDirty() int64 { return 0 }
