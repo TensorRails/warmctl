@@ -507,7 +507,7 @@ func (dl *downloader) assembleJobList(nonPiece [3][]func() error, pieceLists [3]
 				queues = append(queues, q)
 			}
 		}
-		jobs = append(jobs, interleave(queues, workers)...)
+		jobs = append(jobs, interleave(queues, workers, dl.arrivals == nil)...)
 	}
 	return jobs, nil
 }
@@ -860,7 +860,10 @@ func (dl *downloader) prepareAssembly(f manifest.File) (*assembly, bool, error) 
 		dst = filepath.Join(dl.s.Blobs(), ".assemble-"+f.SHA256)
 		journal = dst + ".pieces"
 	}
-	a := newLazyAssembly(dst, journal, !dl.direct, dl.dirs, f)
+	// Use O_DIRECT on network shares when not streaming into a live restore so
+	// large files bypass exclusive buffered inode locks and dirty page buildup.
+	directIO := dl.networkFS && dl.arrivals == nil
+	a := newLazyAssembly(dst, journal, !dl.direct, directIO, dl.dirs, f)
 	dl.asms = append(dl.asms, a)
 	return a, true, nil
 }

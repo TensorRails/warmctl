@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -175,9 +176,21 @@ func hashLayer(ctx context.Context, open func() (io.ReadCloser, error), size int
 	return digest.NewDigestFromBytes(digest.SHA256, h.Sum(nil)), err
 }
 
-// buffers are the copy buffers of every transfer: 4 MiB writes keep syscalls
-// and hashing calls few at multi-GB/s rates without churning the heap.
-var buffers = sync.Pool{New: func() any { b := make([]byte, 4<<20); return &b }}
+const directAlign = 4096
+
+// buffers are page-aligned 4 MiB copy buffers: 4 MiB writes keep syscalls and
+// hashing calls few without churning the heap, and 4 KiB alignment lets
+// O_DIRECT write straight from the pool on network shares.
+var buffers = sync.Pool{New: func() any {
+	raw := make([]byte, (4<<20)+directAlign)
+	rem := int(uintptr(unsafe.Pointer(&raw[0])) & (directAlign - 1))
+	off := 0
+	if rem != 0 {
+		off = directAlign - rem
+	}
+	b := raw[off : off+(4<<20)]
+	return &b
+}}
 
 // copyBuffered fills its buffer before it writes: TLS hands over 16 KiB at a
 // time, and on a network file system writes that small to one file wait for
@@ -492,10 +505,12 @@ type assembly struct {
 	path        string
 	journalPath string
 	lock        bool
+	directIO    bool
 	dirs        *dirCache
 	openOnce    sync.Once
 	openErr     error
 	tmp         *os.File
+	dio         *os.File // O_DIRECT descriptor for aligned writes on network shares
 	journal     *os.File
 	mu          sync.Mutex
 	done        map[int64]bool // offsets an earlier pull left in tmp
@@ -504,7 +519,7 @@ type assembly struct {
 
 func newAssembly(ctx context.Context, s store.Store, f manifest.File, pieces []ocispec.Descriptor) (*assembly, error) {
 	name := filepath.Join(s.Blobs(), ".assemble-"+f.SHA256)
-	a := newLazyAssembly(name, name+".pieces", true, nil, f)
+	a := newLazyAssembly(name, name+".pieces", true, false, nil, f)
 	if err := a.ensureOpen(); err != nil {
 		return nil, err
 	}
@@ -512,8 +527,11 @@ func newAssembly(ctx context.Context, s store.Store, f manifest.File, pieces []o
 	return a, nil
 }
 
-func newLazyAssembly(dst, journalPath string, lock bool, dirs *dirCache, f manifest.File) *assembly {
-	return &assembly{file: f, path: dst, journalPath: journalPath, lock: lock, dirs: dirs, done: map[int64]bool{}}
+func newLazyAssembly(dst, journalPath string, lock, directIO bool, dirs *dirCache, f manifest.File) *assembly {
+	return &assembly{
+		file: f, path: dst, journalPath: journalPath,
+		lock: lock, directIO: directIO, dirs: dirs, done: map[int64]bool{},
+	}
 }
 
 func (a *assembly) ensureOpen() error {
@@ -551,6 +569,9 @@ func (a *assembly) open() error {
 		return err
 	}
 	a.tmp, a.journal = tmp, journal
+	if a.directIO {
+		a.dio = openDirect(a.path)
+	}
 	return nil
 }
 
@@ -594,8 +615,41 @@ func pieceKey(d ocispec.Descriptor) string {
 	return fmt.Sprintf("%s@%d", d.Digest.Encoded(), pieceOffset(d))
 }
 
+// pieceWriter writes aligned 4 KiB blocks through O_DIRECT when available and
+// falls back to the buffered descriptor for any unaligned tail or offset.
+type pieceWriter struct {
+	buf *os.File
+	dio *os.File
+	off int64
+}
+
+func (w *pieceWriter) Write(p []byte) (int, error) {
+	if w.dio != nil && len(p) >= directAlign && w.off&(directAlign-1) == 0 &&
+		uintptr(unsafe.Pointer(&p[0]))&(directAlign-1) == 0 {
+		aligned := len(p) &^ (directAlign - 1)
+		n, err := w.dio.WriteAt(p[:aligned], w.off)
+		if err == nil {
+			w.off += int64(n)
+			if aligned == len(p) {
+				return n, nil
+			}
+			m, err2 := w.buf.WriteAt(p[aligned:], w.off)
+			w.off += int64(m)
+			return n + m, err2
+		}
+		if n > 0 {
+			return n, err
+		}
+		// A share with a larger alignment requirement falls back cleanly.
+		w.dio = nil
+	}
+	n, err := w.buf.WriteAt(p, w.off)
+	w.off += int64(n)
+	return n, err
+}
+
 // fetchPiece writes one piece at its offset, checking it against its
-// digest, starts background writeback for the range, and records it.
+// digest, starts background writeback for buffered writes, and records it.
 func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor) error {
 	off, err := strconv.ParseInt(d.Annotations[AnnotationPieceOffset], 10, 64)
 	if err != nil {
@@ -610,14 +664,17 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 	}
 	defer rc.Close()
 	h := sha256.New()
-	n, err := copyBuffered(ctx, io.MultiWriter(io.NewOffsetWriter(a.tmp, off), h), io.LimitReader(rc, d.Size+1))
+	pw := &pieceWriter{buf: a.tmp, dio: a.dio, off: off}
+	n, err := copyBuffered(ctx, io.MultiWriter(pw, h), io.LimitReader(rc, d.Size+1))
 	if err != nil {
 		return err
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest.String() || n != d.Size {
 		return fmt.Errorf("oci: piece of %s at %d arrived as %s (%d of %d bytes)", a.file.Path, off, got, n, d.Size)
 	}
-	flushRange(a.tmp, off, d.Size)
+	if a.dio == nil {
+		flushRange(a.tmp, off, d.Size)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, err = fmt.Fprintln(a.journal, pieceKey(d))
@@ -625,10 +682,12 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 }
 
 // markComplete seals the file read-only once its last piece has landed,
-// closes the journal to free a descriptor, and starts flushing its pages.
-// On a network share, syncNow flushes the file right away in parallel with
-// other downloads instead of waiting for a single syncfs at the end.
+// closes the journal and O_DIRECT descriptor, and starts flushing its pages.
 func (a *assembly) markComplete(closeData, syncNow bool) error {
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
 	if a.journal != nil {
 		a.journal.Close()
 		a.journal = nil
@@ -661,6 +720,10 @@ func (a *assembly) markComplete(closeData, syncNow bool) error {
 // The file stays open, and so locked, until it is linked into the store
 // and its name removed.
 func (a *assembly) finish(_ context.Context, s store.Store) error {
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
 	if a.tmp == nil {
 		return nil
 	}
@@ -682,6 +745,10 @@ func (a *assembly) finish(_ context.Context, s store.Store) error {
 
 // abort leaves the file and its journal for the next pull to resume.
 func (a *assembly) abort() {
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
 	if a.journal != nil {
 		a.journal.Close()
 		a.journal = nil

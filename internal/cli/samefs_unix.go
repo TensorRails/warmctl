@@ -3,7 +3,7 @@
 package cli
 
 import (
-	"os"
+	"errors"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
@@ -27,10 +27,11 @@ func deviceID(p string) (uint64, bool) {
 	}
 	for {
 		var st unix.Stat_t
-		if err := unix.Stat(p, &st); err == nil {
+		err := unix.Stat(p, &st)
+		if err == nil {
 			return uint64(st.Dev), true //nolint:unconvert // field type differs by OS
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTDIR) {
 			return 0, false
 		}
 		parent := filepath.Dir(p)

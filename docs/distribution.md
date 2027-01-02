@@ -99,15 +99,16 @@ limit and one CDN cache object.
 `pull` moves 128 layers at once over as many HTTP/1.1 connections (`push` uses
 64; `--concurrency` overrides). `pull` checks each piece against its digest and
 each file against the SHA-256 in `manifest.json`, writes in 4 MiB blocks,
-interleaves pieces across files to avoid inode lock contention on NFS and
-virtiofs shares, and unpacks bundles of small files in parallel. When
-`pull --output DIR` targets a different file system than the default state
-directory (such as a shared NFS or virtiofs mount) and `--state-dir` is not
-given, `pull` writes directly to `DIR`'s file system without routing blobs
-through `/var/lib/warmctl` or leaving a hidden blob store behind. An
-interrupted pull resumes: pieces and files already checked stay beside the
-store (or in `DIR.pull` for a direct pull) and are hashed again in parallel
-instead of downloaded.
+interleaves pieces proportionally across files, uses `O_DIRECT` for large files
+on NFS and virtiofs shares (outside streaming `up`) to avoid exclusive inode
+lock contention and dirty page buildup, and unpacks bundles of small files in
+parallel. When `pull --output DIR` targets a different file system than the
+default state directory (such as a shared NFS or virtiofs mount) and
+`--state-dir` is not given, `pull` writes directly to `DIR`'s file system
+without routing blobs through `/var/lib/warmctl` or leaving a hidden blob store
+behind. An interrupted pull resumes: pieces and files already checked stay
+beside the store (or in `DIR.pull` for a direct pull) and are hashed again in
+parallel instead of downloaded.
 
 A registry that rejects a whole blob as too large (HTTP 413) gets 64 MiB OCI
 chunks from then on; `--chunk-size` asks for chunks up front. A chunk that

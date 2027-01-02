@@ -21,8 +21,8 @@ import (
 	"github.com/TensorRails/warmctl/v2/internal/store"
 )
 
-// interleave spreads pieces round-robin across up to width files and slides in
-// the next file as soon as an active one finishes.
+// interleave schedules pieces in proportion to each file's length within each
+// wave so large files finish alongside smaller ones instead of straggling.
 func TestInterleave(t *testing.T) {
 	var got []string
 	mk := func(file string, count int) []func() error {
@@ -33,11 +33,12 @@ func TestInterleave(t *testing.T) {
 		}
 		return q
 	}
-	queues := [][]func() error{mk("A", 3), mk("B", 1), mk("C", 2), mk("D", 1)}
-	for _, fn := range interleave(queues, 2) {
+	queues := [][]func() error{mk("B", 1), mk("A", 3), mk("C", 2)}
+	for _, fn := range interleave(queues, 3, true) {
 		_ = fn()
 	}
-	want := "A:0 B:0 A:1 C:0 A:2 C:1 D:0"
+	// Sorted longest first: A(3) at 1/6, 3/6, 5/6; C(2) at 1/4, 3/4; B(1) at 1/2.
+	want := "A:0 C:0 A:1 B:0 C:1 A:2"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("interleave = %q, want %q", strings.Join(got, " "), want)
 	}

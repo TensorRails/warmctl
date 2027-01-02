@@ -34,3 +34,14 @@ func isNetworkFS(path string) bool {
 	}
 	return false
 }
+
+// openDirect opens an existing file for parallel O_DIRECT writes on a network
+// share, bypassing exclusive buffered inode locking and dirty page accumulation.
+// Returns nil when the file system does not support O_DIRECT.
+func openDirect(path string) *os.File {
+	f, err := os.OpenFile(path, os.O_WRONLY|unix.O_DIRECT, 0)
+	if err != nil {
+		return nil
+	}
+	return f
+}

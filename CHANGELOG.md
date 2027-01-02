@@ -2,27 +2,30 @@
 
 ## Unreleased
 
-- `pull` onto NFS and virtiofs shares is much faster end to end:
+- `pull` onto NFS and virtiofs shares is up to 3.8× faster end to end:
   - `pull --output DIR` on a different file system than `/var/lib/warmctl`
-    (without `--state-dir`) now writes directly to `DIR`'s file system in a
-    resumable staging directory, avoiding local-disk exhaustion, cross-device
-    copies and leftover hidden blob stores, and cutting metadata RPCs in half.
-  - Pieces are interleaved across distinct files in a sliding window instead of
-    hammering one file with all workers at once (on a Nebius virtiofs share,
-    64 writers on one file ran at 490 MB/s vs 5,288 MB/s across 64 files).
-  - Whole-file and bundled blob writes (`store.Write`) now buffer 16 KiB TLS
-    reads into 4 MiB blocks from a buffer pool, verify files under 4 MiB in
-    memory before writing in one syscall, and unpack small-file bundles
-    concurrently across up to 32 writers.
+    (without `--state-dir`) writes directly to `DIR`'s file system in a
+    resumable `DIR.pull` staging directory, avoiding root-disk exhaustion,
+    cross-device copies and leftover hidden blob stores, and cutting metadata
+    RPCs in half.
+  - Piece-assembled files on network and virtiofs shares use `O_DIRECT` writes
+    (when not streaming into `warmctl up`) and proportional per-file
+    interleaving so large CRIU files bypass exclusive buffered inode locks
+    (828 MB/s vs 184 MB/s on one file in Nebius `eu-south1`) and finish
+    alongside weights instead of straggling at the tail.
+  - Whole-file and bundled blob writes (`store.Write` / `WriteFile`) coalesce
+    16 KiB TLS reads into pooled 4 MiB blocks, verify files under 4 MiB in
+    memory before writing in one syscall with fd-based `fchmod`, and unpack
+    small-file bundles concurrently across up to 32 writers.
   - Startup replaces thousands of sequential `stat` and `fallocate` calls with
     one directory scan, lazy parallel assembly setup, and parallel resume
     verification; `commit` claims and links blobs in parallel and flushes
-    assembled files per file on network shares (`0.1s` vs `4.0s` sync on a
-    19 GiB snapshot).
-  - Default `pull` concurrency is now `128` (`push` stays `64`). Pulling
-    `gpt-oss-20b` (19.1 GiB) from `registry.warmctl.io` into a Nebius shared
-    file system dropped from `17.8s` (1,151 MB/s) in beta.29 to `10.5s`
-    (1,949 MB/s).
+    assembled files per file on network shares.
+  - Default `pull` concurrency is now `128` (`push` stays `64`). On a Nebius
+    RTX PRO 6000 (`eu-south1`, virtiofs share) from `registry.warmctl.io`:
+    `gemma4-26b-a4b` (56.0 GiB) dropped from `65.7 s` (915 MB/s) in beta.30 to
+    `17.2 s` (3,488 MB/s, `0.2 s` sync), and `glm53-flash` (376.3 GiB, 6,989
+    files) pulled in `87.8 s` (4,600 MB/s end to end, `1.4 s` sync).
 
 ## v2.0.0-beta.30 — 2027-01-02
 

@@ -1,11 +1,13 @@
 package oci
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -145,38 +147,41 @@ func checkResumedFile(ctx context.Context, dir string, f manifest.File, partial,
 	return nil
 }
 
-// interleave schedules piece jobs round-robin across up to width active files
-// at once, pulling in the next file as soon as an active one runs out of
-// pieces. Concurrent workers then write to distinct inodes instead of
-// serializing on one file's inode lock on virtiofs or NFS, while early files
-// still finish promptly.
-func interleave(queues [][]func() error, width int) []func() error {
-	width = max(width, 1)
-	type slot struct {
-		jobs []func() error
-		next int
+// interleave spreads piece jobs across up to width files per wave in
+// proportion to each file's piece count so large CRIU files finish alongside
+// weight files instead of straggling on one inode at the tail. When
+// sortLongest is true (non-streaming pull), the largest files start in the
+// earliest wave.
+func interleave(queues [][]func() error, width int, sortLongest bool) []func() error {
+	if sortLongest {
+		queues = slices.Clone(queues)
+		slices.SortStableFunc(queues, func(a, b []func() error) int { return len(b) - len(a) })
 	}
-	active := make([]slot, 0, min(width, len(queues)))
-	nextQ := 0
-	refill := func() {
-		for len(active) < width && nextQ < len(queues) {
-			if len(queues[nextQ]) > 0 {
-				active = append(active, slot{jobs: queues[nextQ]})
-			}
-			nextQ++
-		}
+	width = max(width, 1)
+	type item struct {
+		pos float64
+		seq int
+		fn  func() error
 	}
 	var out []func() error
-	for refill(); len(active) > 0; refill() {
-		kept := active[:0]
-		for _, s := range active {
-			out = append(out, s.jobs[s.next])
-			s.next++
-			if s.next < len(s.jobs) {
-				kept = append(kept, s)
+	for start := 0; start < len(queues); start += width {
+		wave := queues[start:min(start+width, len(queues))]
+		var items []item
+		for qi, q := range wave {
+			n := float64(len(q))
+			for k, fn := range q {
+				items = append(items, item{pos: (float64(k) + 0.5) / n, seq: qi, fn: fn})
 			}
 		}
-		active = kept
+		slices.SortStableFunc(items, func(a, b item) int {
+			if c := cmp.Compare(a.pos, b.pos); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.seq, b.seq)
+		})
+		for _, it := range items {
+			out = append(out, it.fn)
+		}
 	}
 	return out
 }
