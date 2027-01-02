@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.31 — 2027-01-02
 
 - `pull` onto NFS and virtiofs shares is up to 3.8× faster end to end:
   - `pull --output DIR` on a different file system than `/var/lib/warmctl`
