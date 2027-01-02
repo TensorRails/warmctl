@@ -236,3 +236,31 @@ func TestImagesEmpty(t *testing.T) {
 		t.Errorf("exit %d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }
+
+// The page of --web-ui is there before anything that can fail, and tells of
+// the failure; its address is checked like --listen's.
+func TestWebUI(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	up := func(web string) string {
+		var stdout, stderr bytes.Buffer
+		args := []string{"up", "--mode", "in-place", "--listen", "0.0.0.0:8000", "--run-dir", t.TempDir(), "--web-ui", web, t.TempDir()}
+		if code := Run(context.Background(), args, &stdout, &stderr, "test"); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		return stdout.String() + stderr.String()
+	}
+	if got := up(l.Addr().String()); !strings.Contains(got, "--web-ui "+l.Addr().String()+": the address is in use") {
+		t.Errorf("a taken address: %s", got)
+	}
+	if got := up("127.0.0.1:0"); !strings.Contains(got, "web ui on http://127.0.0.1:") || strings.Contains(got, "no password") ||
+		!strings.Contains(got, "port 8000 is the restored engine's") {
+		t.Errorf("on the loopback: %s", got)
+	}
+	if got := up(":0"); !strings.Contains(got, "web ui on http://HOST:") || !strings.Contains(got, "no password") {
+		t.Errorf("on every address: %s", got)
+	}
+}

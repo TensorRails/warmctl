@@ -391,8 +391,32 @@ func (r *restore) preflight(ctx context.Context) error {
 // CheckHost chooses the GPUs a snapshot taken on h restores onto, the ones
 // spec lists or else the first free ones of its model, and checks that it
 // can restore there. It takes no lease, so it can run before a pull.
+//
+// A host that has just booted runs its fabric manager a moment before every
+// GPU has joined NVLink: that moment is waited for.
 func CheckHost(ctx context.Context, h manifest.Hardware, spec, locks string) ([]host.GPU, error) {
-	return checkHost(ctx, h, spec, locks, true)
+	return joined(ctx, fabricWait, func() ([]host.GPU, error) { return checkHost(ctx, h, spec, locks, true) })
+}
+
+// fabricWait is how long GPUs get to join NVLink.
+const fabricWait = 15 * time.Second
+
+// errNoFabric is in the error of a GPU that has not joined NVLink.
+var errNoFabric = errors.New("no active NVLink fabric")
+
+// joined repeats check while all it finds wrong is a GPU outside NVLink.
+func joined(ctx context.Context, wait time.Duration, check func() ([]host.GPU, error)) ([]host.GPU, error) {
+	for end := time.Now().Add(wait); ; {
+		gpus, err := check()
+		if !errors.Is(err, errNoFabric) || time.Now().After(end) {
+			return gpus, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait / 50):
+		}
+	}
 }
 
 // Fits checks that this host has GPUs a snapshot taken on h restores onto,
@@ -518,8 +542,8 @@ func fabricCompatible(h manifest.Hardware, gpus []host.GPU) error {
 	}
 	for _, g := range gpus {
 		if !g.Fabric {
-			return fmt.Errorf("GPU %d has no active NVLink fabric (nvidia-fabricmanager), which the donor host had: "+
-				"restore on a fabric-enabled host, or rebuild the snapshot without NVLink fabric", g.Index)
+			return fmt.Errorf("GPU %d has %w (nvidia-fabricmanager), which the donor host had: "+
+				"restore on a fabric-enabled host, or rebuild the snapshot without NVLink fabric", g.Index, errNoFabric)
 		}
 	}
 	return nil

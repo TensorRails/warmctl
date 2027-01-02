@@ -52,9 +52,10 @@ var helpTexts = map[string]helpText{
 		examples: []string{
 			"warmctl up qwen3-8b --listen 0.0.0.0:8000",
 			"warmctl up /snaps/qwen3-8b --gpus 3 --id qwen-a --listen 127.0.0.1:8001",
+			"warmctl up qwen3-8b --web-ui :8080    # with a page of the start, a chat and a benchmark",
 			"warmctl up qwen3-8b --in-place    # in a container without Docker",
 		},
-		common: []string{"listen", "gpus", "id", "in-place", "accept-license", "tls-cert", "tls-key", "progress"},
+		common: []string{"listen", "web-ui", "gpus", "id", "in-place", "accept-license", "tls-cert", "tls-key", "progress"},
 	},
 	"ps": {
 		about: "List the instances serving on this host through Docker.",

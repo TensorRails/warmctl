@@ -143,6 +143,16 @@ func (s samples) metrics() Metrics {
 	}
 }
 
+// samples reads the instance's metrics.
+func (i Instance) samples(ctx context.Context) (samples, error) {
+	body, err := i.ask(ctx, http.MethodGet, "/metrics", nil)
+	if err != nil {
+		return samples{}, err
+	}
+	defer body.Close()
+	return readSamples(body), nil
+}
+
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) error {
 	i, err := s.instance(r)
 	if err != nil {
@@ -150,15 +160,15 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	body, err := i.ask(ctx, http.MethodGet, "/metrics", nil)
+	got, err := i.samples(ctx)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	m := readSamples(body).metrics()
+	m := got.metrics()
 	// Snippets need the name too; the page asks for both at once.
 	if m.Model = i.Model; i.Job == "" || m.Model == "" {
-		m.Model, _ = i.served(ctx)
+		served, _ := i.served(ctx)
+		m.Model = served.ID
 	}
 	return writeJSON(w, m)
 }

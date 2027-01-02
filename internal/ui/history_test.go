@@ -92,6 +92,16 @@ func TestEngineRates(t *testing.T) {
 	}
 }
 
+// newest is the last point that has a value: the chart may be asked for when the
+// next point has begun, which has none yet.
+func newest(c Chart, name string) int {
+	last := len(c.Times) - 1
+	if at(c, name, last) == nil {
+		last--
+	}
+	return last
+}
+
 func TestHistoryOfTheHost(t *testing.T) {
 	engine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, metricsText) }))
 	defer engine.Close()
@@ -105,11 +115,11 @@ func TestHistoryOfTheHost(t *testing.T) {
 	if code := call(t, s, "GET", "/api/history", "", &host); code != 200 {
 		t.Fatalf("HTTP %d", code)
 	}
-	last := len(host.Times) - 1
+	last := newest(host, "used")
 	if at(host, "used", last) != float64(60<<20) || at(host, "free", last) != float64(140<<20) || at(host, "util", last) != 75. || at(host, "power", last) != 300. {
 		t.Errorf("host: %v %v", at(host, "used", last), at(host, "util", last))
 	}
-	if code := call(t, s, "GET", "/api/instances/a/history?range=1h", "", &a); code != 200 || at(a, "running", len(a.Times)-1) != 3. {
+	if code := call(t, s, "GET", "/api/instances/a/history?range=1h", "", &a); code != 200 || at(a, "running", newest(a, "running")) != 3. {
 		t.Errorf("an instance: HTTP %d, %v", code, a.Series)
 	}
 	if code := call(t, s, "GET", "/api/history?range=9y", "", nil); code != 400 {

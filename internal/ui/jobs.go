@@ -145,7 +145,11 @@ func (j *job) view() View {
 
 // read takes one line of the log and returns the text to show, "" for none.
 func (j *job) read(line string) string {
-	text, e := parseLine(line)
+	return j.take(parseLine(line))
+}
+
+// take is read for a line that is parsed.
+func (j *job) take(text string, e progress.Event) string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if e.Task {

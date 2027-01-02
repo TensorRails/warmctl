@@ -64,6 +64,38 @@ sudo warmctl ui --listen 0.0.0.0:8088 --tls-cert cert.pem --tls-key key.pem
 The token guards the console, not the engines. An engine served on `0.0.0.0`
 answers whoever reaches its port.
 
+## The page of one `up`
+
+`warmctl up --web-ui` serves a page of its own, without the console:
+
+```sh
+warmctl up /mnt/snap/glm53-flash --web-ui :8080
+```
+
+It opens before the snapshot is read and shows the command, the stages and the
+log. Once the engine serves, it has:
+
+| Section | What |
+|---|---|
+| Chat | a conversation, with the time to the first token and the tokens per second of each answer |
+| Benchmark | 1, 4, 16 and 64 users at once, two requests each (one user: three): tokens per second in all and per user, time to the first token, time between tokens |
+| Metrics | the engine's charts |
+| Host | the GPUs, `doctor`'s checks, the snapshot, the log |
+
+The prompts of the benchmark are random tokens, so the prefix cache does not
+help, and every answer has the length asked for. It takes the engine from its
+other users while it runs. A model with speculative decoding is slower here than
+on real text.
+
+`:8080` is every address of the host; `127.0.0.1:8080` is this host alone. **The
+page has no password**: whoever reaches the port uses the model and reads the
+log. It cannot stop the engine or change the host. Open the port only to your own
+address. With `--tls-cert` and `--tls-key` the page is HTTPS too.
+
+Until the engine serves, the page does not look at the GPUs, which would slow
+the restore down. When a start fails, the pages that are open keep the error and
+the checks; the process exits as without the page.
+
 ## As a service
 
 `KillMode=process` is what lets the engines and the jobs outlive a restart of the

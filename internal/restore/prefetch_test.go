@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 	"github.com/TensorRails/warmctl/v2/internal/oci"
+	"github.com/TensorRails/warmctl/v2/internal/progress"
 )
 
 // The CRIU images come first, then the weights one part per rank in turn;
@@ -75,7 +77,7 @@ func TestReadAhead(t *testing.T) {
 		m.Files = append(m.Files, manifest.File{Path: "part", Size: 1 << 20, Role: manifest.RoleWeights})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	r = &restore{snapshot: dir, m: m}
+	r = &restore{snapshot: dir, m: m, p: progress.New(io.Discard, progress.Plain)}
 	r.readAhead(ctx)
 	_ = r.pf.String()
 	cancel()

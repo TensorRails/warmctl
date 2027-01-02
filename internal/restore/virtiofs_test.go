@@ -17,6 +17,9 @@ garbage
 			t.Errorf("device 0:%d: virtiofs %t, want %t", minor, got, want)
 		}
 	}
+	if kind, source := mountOf(mounts, 0, 50); kind != "fuse.geesefs" || source != "bucket" {
+		t.Errorf("mount %q of %q", kind, source)
+	}
 	if virtiofsMount(mounts, 8, 48) || virtiofsMount("", 0, 48) {
 		t.Error("virtiofs on another device or without mountinfo")
 	}

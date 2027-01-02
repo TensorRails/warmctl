@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -175,11 +176,17 @@ func (i Instance) base() (string, error) {
 	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, port), nil
+	scheme := "http://"
+	if i.TLS {
+		scheme = "https://"
+	}
+	return scheme + net.JoinHostPort(host, port), nil
 }
 
-// engine is the client for instances, which are on this host: no proxy.
-var engine = &http.Client{Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 30 * time.Second}}
+// engine is the client for instances, which are on this host: no proxy, and a
+// certificate, made for the host's name, is not checked.
+var engine = &http.Client{Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 30 * time.Second,
+	MaxIdleConnsPerHost: 64, TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
 
 // ask sends a request to an instance; an answer other than 200 is an error
 // with the engine's own words.
@@ -258,8 +265,16 @@ type chatResult struct {
 	Finish    string  `json:"finish"`
 }
 
-// chat asks an instance and streams the answer with its timing.
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
+	i, err := s.instance(r)
+	if err != nil {
+		return err
+	}
+	return i.chat(w, r)
+}
+
+// chat asks an instance and streams the answer with its timing.
+func (i Instance) chat(w http.ResponseWriter, r *http.Request) error {
 	var in prompt
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -267,15 +282,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 	if len(in.Messages) == 0 {
 		return refuse(http.StatusBadRequest, "nothing to ask")
 	}
-	i, err := s.instance(r)
-	if err != nil {
-		return err
-	}
 	model, err := i.served(r.Context())
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"model": model, "max_tokens": min(max(in.MaxTokens, 1), 8192),
+	body := map[string]any{"model": model.ID, "max_tokens": min(max(in.MaxTokens, 1), 8192),
 		"temperature": in.Temperature, "stream": true, "stream_options": map[string]bool{"include_usage": true}}
 	body["messages"] = in.Messages
 	start := time.Now()
@@ -295,8 +306,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// answer is a streamed completion as it arrives.
-type answer struct {
+// reply is a streamed completion as it arrives.
+type reply struct {
 	send        func(string, any)
 	first, last time.Time // of the chunks with text
 	res         chatResult
@@ -304,7 +315,7 @@ type answer struct {
 
 // relay reads a streamed completion into text, thought, done and error events.
 func relay(stream io.Reader, start time.Time, send func(string, any)) {
-	a := answer{send: send}
+	a := reply{send: send}
 	sc := bufio.NewScanner(stream)
 	sc.Buffer(nil, 4<<20)
 	for sc.Scan() {
@@ -333,7 +344,7 @@ func relay(stream io.Reader, start time.Time, send func(string, any)) {
 	send("done", a.res)
 }
 
-func (a *answer) take(c chunk) {
+func (a *reply) take(c chunk) {
 	for _, o := range c.Choices {
 		thought, text := o.Delta.Reasoning+o.Delta.ReasoningContent, o.Delta.Content+o.Text
 		if thought+text != "" {
@@ -361,25 +372,29 @@ func (a *answer) take(c chunk) {
 
 func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
 
-// served is the name the instance's model goes by.
-func (i Instance) served(ctx context.Context) (string, error) {
+// servedModel is the name an instance's model goes by, and how many tokens a
+// request and its answer may have, 0 when unknown.
+type servedModel struct {
+	ID     string `json:"id"`
+	MaxLen int    `json:"max_model_len"`
+}
+
+func (i Instance) served(ctx context.Context) (servedModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	body, err := i.ask(ctx, http.MethodGet, "/v1/models", nil)
 	if err != nil {
-		return "", err
+		return servedModel{}, err
 	}
 	defer body.Close()
 	var out struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
+		Data []servedModel `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&out); err != nil {
-		return "", err
+		return servedModel{}, err
 	}
 	if len(out.Data) == 0 {
-		return "", refuse(http.StatusBadGateway, "%s lists no model", i.ID)
+		return servedModel{}, refuse(http.StatusBadGateway, "%s lists no model", i.ID)
 	}
-	return out.Data[0].ID, nil
+	return out.Data[0], nil
 }

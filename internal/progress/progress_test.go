@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -250,6 +251,29 @@ func TestFeed(t *testing.T) {
 	}
 	if !task.Task || task.Done != 1 || task.Total != 2 || task.Event != "1 of 2" || event.Task || event.Event != "over" {
 		t.Errorf("%+v, %+v", task, event)
+	}
+}
+
+// A watcher gets the events and how far the tasks are, whatever the format,
+// and a task's last state when it ends.
+func TestWatch(t *testing.T) {
+	p := New(&bytes.Buffer{}, Plain)
+	var mu sync.Mutex
+	var got []Event
+	p.Watch(func(e Event) { mu.Lock(); defer mu.Unlock(); got = append(got, e) })
+	var n atomic.Int64
+	n.Store(1)
+	stop := p.Track(func() Status { return Status{Text: "x", Done: n.Load(), Total: 2} })
+	p.Printf("a %d", 1)
+	p.Marker("b")
+	time.Sleep(3 * pollEvery)
+	n.Store(2)
+	stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 4 || got[0].Event != "a 1" || got[1].Event != "b" || got[0].Task || !got[2].Task ||
+		got[2].Done != 1 || got[3].Done != 2 || got[3].Total != 2 {
+		t.Fatalf("%+v", got)
 	}
 }
 

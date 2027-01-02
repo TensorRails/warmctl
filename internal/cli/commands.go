@@ -86,13 +86,14 @@ func (c *common) check() error {
 		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
 }
 
-func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
+func runUp(ctx context.Context, args []string, stdout, _ io.Writer) (err error) {
 	fs := newFlags("up")
 	var c common
 	c.register(fs)
 	var o restore.Options
 	mode := registerUp(fs, &o)
 	accept := fs.Bool("accept-license", false, "accept the license of a model the catalog marks gated")
+	web := fs.String("web-ui", "", webUIUsage)
 	var of ociFlags
 	of.register(fs)
 	snap, err := parse(fs, args)
@@ -117,6 +118,11 @@ func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			return err
 		}
 	}
+	page, err := openPage(ctx, *web, args, &o, backend{state: c.state, sock: c.dockerSock})
+	if err != nil {
+		return err
+	}
+	defer func() { page.end(err) }()
 	gate, err := chooseMode(ctx, fs, &o, where, c.dockerSock)
 	if err != nil {
 		return err
@@ -133,10 +139,16 @@ func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return err
 	}
 	defer stopPull()
-	o.Snapshot, _ = filepath.Abs(snap)
+	return serveUp(ctx, snap, o, page)
+}
+
+// serveUp restores the snapshot in dir and serves it until ctx ends.
+func serveUp(ctx context.Context, dir string, o restore.Options, page *runPage) error {
+	o.Snapshot, _ = filepath.Abs(dir)
 	if o.ID == "" {
 		o.ID = filepath.Base(o.Snapshot)
 	}
+	page.restores(o)
 	if err := restore.Run(ctx, o); err != nil {
 		o.Progress.Printf("up failed: %v", err)
 		return err

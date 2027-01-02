@@ -27,10 +27,15 @@ import (
 //go:embed static
 var static embed.FS
 
-// Backend answers what the console shows of this host.
-type Backend interface {
+// HostBackend looks at this host: the page of an up needs no more.
+type HostBackend interface {
 	Host(ctx context.Context) Host
 	GPUs(ctx context.Context) ([]GPU, error)
+}
+
+// Backend answers what the console shows of this host.
+type Backend interface {
+	HostBackend
 	Instances(ctx context.Context) ([]Instance, error)
 	Snapshots(ctx context.Context) []Snapshot
 	Catalog(ctx context.Context) ([]CatalogRow, error)
@@ -104,6 +109,10 @@ type Instance struct {
 	Log string `json:"-"`
 	// Job is the console's job that runs it, "" for one started elsewhere.
 	Job string `json:"job"`
+	// Starting: its container runs and it does not answer yet.
+	Starting bool `json:"starting"`
+	// TLS: it answers HTTPS alone.
+	TLS bool `json:"-"`
 }
 
 // Snapshot is one on this host's disk.
@@ -194,7 +203,7 @@ type Server struct {
 	hfFrom  string // "host" or "console"
 	host    cached[Host]
 	catalog cached[[]CatalogRow]
-	stars   cached[int]
+	stars   starCount
 	avatars map[string]*cached[[]byte]
 	history history
 }
@@ -245,7 +254,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/login", s.login)
 	for pattern, fn := range map[string]func(http.ResponseWriter, *http.Request) error{
 		"GET /api/host":                   s.getHost,
-		"GET /api/stars":                  s.getStars,
+		"GET /api/stars":                  s.stars.answer,
 		"GET /api/live":                   s.getLive,
 		"GET /api/storage":                s.getStorage,
 		"GET /api/catalog":                s.getCatalog,
@@ -269,22 +278,31 @@ func (s *Server) routes() {
 		"GET /api/model":                  s.inspectModel,
 		"POST /api/hf/token":              s.setHubToken,
 	} {
-		s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		s.mux.HandleFunc(pattern, answer(func(w http.ResponseWriter, r *http.Request) error {
 			if !s.signedIn(r) {
-				writeError(w, http.StatusUnauthorized, errors.New("sign in with the console's token"))
-				return
+				return refuse(http.StatusUnauthorized, "sign in with the console's token")
 			}
-			if err := fn(w, r); err != nil {
-				writeError(w, statusOf(err), err)
-			}
-		})
+			return fn(w, r)
+		}))
 	}
 }
 
-// ServeHTTP guards every request. A page of another site cannot send the
-// header a change needs without asking first, which nothing here answers,
-// and cannot read an answer; the token keeps out the host's other users.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+// answer makes a handler of fn, whose error is the answer.
+func answer(fn func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := fn(w, r); err != nil {
+			writeError(w, statusOf(err), err)
+		}
+	}
+}
+
+// ServeHTTP is guard; the token keeps out the host's other users.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { guard(s.mux, w, r) }
+
+// guard checks every request before next gets it. A page of another site
+// cannot send the header a change needs without asking first, which nothing
+// here answers, and cannot read an answer.
+func guard(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "+
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -298,7 +316,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	}
-	s.mux.ServeHTTP(w, r)
+	next.ServeHTTP(w, r)
 }
 
 const cookie = "warmctl_ui"

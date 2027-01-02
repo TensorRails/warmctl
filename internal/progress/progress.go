@@ -57,12 +57,14 @@ type Log struct {
 	drawn  []int // widths of the task lines on the screen
 	poll   time.Duration
 	polled bool // run is on
+	watch  func(Event)
 }
 
 type task struct {
 	status  func() Status
 	started time.Time
 	next    time.Time
+	told    time.Time // when watch last got it
 	phase   string
 }
 
@@ -76,6 +78,22 @@ func New(w io.Writer, format string) *Log {
 	return p
 }
 
+// Watch hands fn each event from now on, and each second how far every task
+// is, whatever the format. fn is called with the log locked: it must be quick
+// and must not log.
+func (p *Log) Watch(fn func(Event)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.watch = fn
+}
+
+// tell hands watch a line that was logged.
+func (p *Log) tell(text string) {
+	if p.watch != nil {
+		p.watch(Event{Seconds: p.Elapsed(), Event: text})
+	}
+}
+
 // Elapsed is the seconds since the start.
 func (p *Log) Elapsed() float64 { return time.Since(p.start).Seconds() }
 
@@ -83,7 +101,9 @@ func (p *Log) Elapsed() float64 { return time.Since(p.start).Seconds() }
 func (p *Log) Printf(format string, args ...any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.event(fmt.Sprintf(format, args...))
+	text := fmt.Sprintf(format, args...)
+	p.event(text)
+	p.tell(text)
 }
 
 // Marker writes a line as is, at the start of the line, for scripts that
@@ -91,7 +111,9 @@ func (p *Log) Printf(format string, args ...any) {
 func (p *Log) Marker(format string, args ...any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.line(fmt.Sprintf(format, args...))
+	text := fmt.Sprintf(format, args...)
+	p.line(text)
+	p.tell(text)
 }
 
 // Lines turns drawing in place off: other processes are about to write to
@@ -133,6 +155,9 @@ func (p *Log) Track(status func() Status) (stop func()) {
 		for i := range p.tasks {
 			if p.tasks[i] == t {
 				p.tasks = append(p.tasks[:i:i], p.tasks[i+1:]...)
+				if p.watch != nil {
+					p.watch(p.task(t.status())) // as it ended
+				}
 				p.redraw("")
 				return
 			}
@@ -156,8 +181,23 @@ func (p *Log) run() {
 		} else {
 			p.report(now)
 		}
+		p.tellTasks(now)
 		p.mu.Unlock()
 	}
+}
+
+// tellTasks hands watch the tasks it has not seen for a second.
+func (p *Log) tellTasks(now time.Time) {
+	for _, t := range p.tasks {
+		if p.watch != nil && now.Sub(t.told) >= feedEvery {
+			t.told = now
+			p.watch(p.task(t.status()))
+		}
+	}
+}
+
+func (p *Log) task(s Status) Event {
+	return Event{Seconds: p.Elapsed(), Event: s.Text, Task: true, Phase: s.Phase, Done: s.Done, Total: s.Total}
 }
 
 // report writes a line for each task that is due one.
@@ -176,7 +216,7 @@ func (p *Log) report(now time.Time) {
 		}
 		t.phase, t.next = s.Phase, now.Add(every)
 		if p.format == Feed {
-			p.json(Event{Seconds: p.Elapsed(), Event: s.Text, Task: true, Phase: s.Phase, Done: s.Done, Total: s.Total})
+			p.json(p.task(s))
 			continue
 		}
 		p.event(s.Text)

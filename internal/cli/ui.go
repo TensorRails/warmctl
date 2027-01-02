@@ -198,13 +198,26 @@ func (b backend) Instances(ctx context.Context) ([]ui.Instance, error) {
 			return
 		}
 		i := ui.Instance{ID: inst.ID, Listen: inst.Listen, Started: inst.Started, Snapshot: inst.Snapshot,
-			Log: filepath.Join(b.state, "restores", inst.ID, "workspace", "logs", "engine.log")}
+			Starting: !answers(ctx, inst.Listen),
+			Log:      filepath.Join(b.state, "restores", inst.ID, "workspace", "logs", "engine.log")}
 		if m, err := manifest.Read(filepath.Join(inst.Snapshot, "manifest.json")); err == nil {
 			i.Model = m.Launch.Model
 		}
 		out = append(out, i)
 	})
 	return out, nil
+}
+
+// answers is whether something listens there: up opens an instance's address
+// only once the engine is ready.
+func answers(ctx context.Context, listen string) bool {
+	d := net.Dialer{Timeout: time.Second}
+	conn, err := d.DialContext(ctx, "tcp", listen)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func (b backend) Snapshots(ctx context.Context) []ui.Snapshot {

@@ -85,13 +85,13 @@ func (s *Server) sample(ctx context.Context) {
 	list, _ := s.instances(ctx)
 	var wg sync.WaitGroup
 	for _, i := range list {
+		if i.Starting {
+			continue
+		}
 		wg.Go(func() {
-			body, err := i.ask(ctx, http.MethodGet, "/metrics", nil)
-			if err != nil {
-				return
+			if got, err := i.samples(ctx); err == nil {
+				s.history.addEngine(i.key(), counters{time.Now(), got})
 			}
-			defer body.Close()
-			s.history.addEngine(i.key(), counters{time.Now(), readSamples(body)})
 		})
 	}
 	wg.Wait()
@@ -199,10 +199,6 @@ var ranges = map[string]time.Duration{"": 15 * time.Minute, "15m": 15 * time.Min
 
 // getHistory answers with the GPUs' history, or with an instance's.
 func (s *Server) getHistory(w http.ResponseWriter, r *http.Request) error {
-	span, ok := ranges[r.URL.Query().Get("range")]
-	if !ok {
-		return refuse(http.StatusBadRequest, "range is 15m, 1h or 6h")
-	}
 	key := hostKey
 	if r.PathValue("id") != "" {
 		i, err := s.instance(r)
@@ -211,5 +207,14 @@ func (s *Server) getHistory(w http.ResponseWriter, r *http.Request) error {
 		}
 		key = i.key()
 	}
-	return writeJSON(w, s.history.chart(key, span, time.Now()))
+	return s.history.answer(w, r, key)
+}
+
+// answer writes the chart of the range r asks for.
+func (h *history) answer(w http.ResponseWriter, r *http.Request, key string) error {
+	span, ok := ranges[r.URL.Query().Get("range")]
+	if !ok {
+		return refuse(http.StatusBadRequest, "range is 15m, 1h or 6h")
+	}
+	return writeJSON(w, h.chart(key, span, time.Now()))
 }
