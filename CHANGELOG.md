@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.29 — 2027-01-02
 
 - `warmctl ui` serves a web console of the host: serve snapshots and try them,
   build a Hugging Face model with one button, pull, push, verify and clean up, with
