@@ -94,46 +94,55 @@ func scanDirectResume(ctx context.Context, dir string, files []manifest.File, wo
 			}
 		}
 	}
-	var unique []manifest.File
+	unique := uniqueFiles(files)
+	var mu sync.Mutex
+	err = parallel(ctx, len(unique), workers, func(i int) error {
+		return checkResumedFile(ctx, dir, unique[i], partial, present, existing, &resumed, &onDisk, &mu)
+	})
+	return resumed, onDisk, err
+}
+
+func uniqueFiles(files []manifest.File) []manifest.File {
+	var out []manifest.File
 	seen := map[string]bool{}
 	for _, f := range files {
 		if !seen[f.SHA256] {
 			seen[f.SHA256] = true
-			unique = append(unique, f)
+			out = append(out, f)
 		}
 	}
-	var mu sync.Mutex
-	err = parallel(ctx, len(unique), workers, func(i int) error {
-		f := unique[i]
-		dst, err := under(dir, f.Path)
-		if err != nil {
-			return err
-		}
-		info, err := os.Stat(dst)
-		if errors.Is(err, fs.ErrNotExist) || err != nil || !info.Mode().IsRegular() {
-			return nil
-		}
-		if partial[f.SHA256] {
-			mu.Lock()
-			onDisk += min(info.Size(), f.Size)
-			mu.Unlock()
-			return nil
-		}
-		if info.Size() != f.Size {
-			return nil
-		}
-		got, _, err := store.HashFile(ctx, dst)
-		if err != nil || got != f.SHA256 {
-			return nil
-		}
+	return out
+}
+
+func checkResumedFile(ctx context.Context, dir string, f manifest.File, partial, present map[string]bool,
+	existing map[string]string, resumed, onDisk *int64, mu *sync.Mutex) error {
+	dst, err := under(dir, f.Path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(dst)
+	if errors.Is(err, fs.ErrNotExist) || err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	if partial[f.SHA256] {
 		mu.Lock()
-		present[f.SHA256] = true
-		existing[f.SHA256] = dst
-		resumed += f.Size
+		*onDisk += min(info.Size(), f.Size)
 		mu.Unlock()
 		return nil
-	})
-	return resumed, onDisk, err
+	}
+	if info.Size() != f.Size {
+		return nil
+	}
+	got, _, err := store.HashFile(ctx, dst)
+	if err != nil || got != f.SHA256 {
+		return nil
+	}
+	mu.Lock()
+	present[f.SHA256] = true
+	existing[f.SHA256] = dst
+	*resumed += f.Size
+	mu.Unlock()
+	return nil
 }
 
 // interleave schedules piece jobs round-robin across up to width active files

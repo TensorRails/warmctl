@@ -412,7 +412,7 @@ func fetchBundle(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Desc
 	pool := newBundlePool(min(max(len(files), 1), 32))
 	for _, f := range files {
 		if err := extractBundled(ctx, r, d, f, want, stored, has, write, pool); err != nil {
-			pool.wait()
+			_ = pool.wait()
 			return err
 		}
 	}
