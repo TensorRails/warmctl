@@ -302,20 +302,22 @@ func (i Instance) chat(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer stream.Close()
-	relay(stream, start, events(w))
+	relay(stream, start, events(w), func(int) {})
 	return nil
 }
 
 // reply is a streamed completion as it arrives.
 type reply struct {
 	send        func(string, any)
+	count       func(tokens int)
 	first, last time.Time // of the chunks with text
 	res         chatResult
 }
 
 // relay reads a streamed completion into text, thought, done and error events.
-func relay(stream io.Reader, start time.Time, send func(string, any)) {
-	a := reply{send: send}
+// count gets the tokens generated so far with each usage the engine reports.
+func relay(stream io.Reader, start time.Time, send func(string, any), count func(tokens int)) {
+	a := reply{send: send, count: count}
 	sc := bufio.NewScanner(stream)
 	sc.Buffer(nil, 4<<20)
 	for sc.Scan() {
@@ -364,6 +366,7 @@ func (a *reply) take(c chunk) {
 	}
 	if c.Usage != nil {
 		a.res.Prompt, a.res.Tokens = c.Usage.Prompt, c.Usage.Completion
+		a.count(a.res.Tokens)
 		if c.Usage.Details != nil {
 			a.res.Cached = c.Usage.Details.Cached
 		}

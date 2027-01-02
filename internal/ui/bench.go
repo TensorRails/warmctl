@@ -155,21 +155,23 @@ func (i Instance) complete(ctx context.Context, model string, load benchLoad, to
 	start := time.Now()
 	stream, err := i.ask(ctx, http.MethodPost, "/v1/completions", map[string]any{"model": model, "prompt": prompt,
 		"max_tokens": load.Answer, "ignore_eos": true, "temperature": 0, "stream": true,
-		"stream_options": map[string]bool{"include_usage": true}})
+		"stream_options": map[string]bool{"include_usage": true, "continuous_usage_stats": true}})
 	if err != nil {
 		return res, err
 	}
 	defer stream.Close()
 	err = errors.New("the engine sent no answer")
+	counted := 0
 	relay(stream, start, func(event string, v any) {
 		switch event {
-		case "text", "thought":
-			tokens.Add(1)
 		case "error":
 			err = errors.New(v.(string))
 		case "done":
 			res, err = v.(chatResult), nil
 		}
+	}, func(n int) { // not a token per chunk: a speculative decoder sends several in one
+		tokens.Add(int64(n - counted))
+		counted = n
 	})
 	if err == nil && res.Tokens == 0 {
 		err = errors.New("the engine generated no tokens")

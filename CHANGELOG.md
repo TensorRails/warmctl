@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The benchmark of the web pages shows the right rate and progress while it runs for
+  a model with speculative decoding. It took each chunk of an answer for one token,
+  so GLM-5.3-Flash showed a third of its rate until a step ended.
+
 ## v2.0.0-beta.29 — 2027-01-02
 
 - `warmctl ui` serves a web console of the host: serve snapshots and try them,
