@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.32 — 2027-01-03
 
 - `up NAME` restores while it downloads again, on a disk slower than the
   network too. Since beta.31 the pull kept such a disk busy from the start, and
@@ -8,7 +8,7 @@
   download. Now a snapshot that fits in memory (below the kernel's limit for
   unwritten data: 15% of the free memory by default) stays there until the engine
   is awake, and goes to disk then: `gpt-oss-20b` (21.7 GiB) on an RTX PRO 6000
-  VM serves in 29–32 s instead of 40 s. Of larger snapshots nothing changes. A
+  VM serves in 25–32 s instead of 40 s. Of larger snapshots nothing changes. A
   Ctrl-C soon after the start may find the snapshot not saved yet; the next `up`
   resumes it.
 - The benchmark of the page of `up --web-ui` shows "–" instead of "–0" before its
