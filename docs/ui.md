@@ -87,10 +87,26 @@ help, and every answer has the length asked for. It takes the engine from its
 other users while it runs. A model with speculative decoding is slower here than
 on real text.
 
-`:8080` is every address of the host; `127.0.0.1:8080` is this host alone. **The
-page has no password**: whoever reaches the port uses the model and reads the
-log. It cannot stop the engine or change the host. Open the port only to your own
-address. With `--tls-cert` and `--tls-key` the page is HTTPS too.
+`127.0.0.1:8080` is this host alone and has no sign-in. Any other address, such
+as `:8080`, asks for a token, which is new for every `up`. It is printed once, to
+stderr, so that a log made of stdout does not have it:
+
+```
+web ui: http://HOST:8080/#token=CXQ…
+token:  CXQ…
+```
+
+The link signs in at once; the page also takes the token, or the whole link, by
+hand. Where nobody sees the terminal, as at the boot of a VM, send stderr to the
+serial console, which clouds show:
+
+```sh
+warmctl up /mnt/snap/glm53-flash --web-ui :8080 2>/dev/console
+```
+
+Whoever can read that console can then use the page. Without `--tls-cert` and
+`--tls-key` the token crosses the network in the clear, so open the port only to
+your own address. The page cannot stop the engine or change the host.
 
 Until the engine serves, the page does not look at the GPUs, which would slow
 the restore down. When a start fails, the pages that are open keep the error and

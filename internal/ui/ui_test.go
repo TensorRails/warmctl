@@ -121,7 +121,7 @@ func TestAccess(t *testing.T) {
 		"the API is not":             {do("GET", "/api/live", ""), 401},
 		"a wrong token":              {do("GET", "/api/live", "", "Authorization", "Bearer x"), 401},
 		"no token, a change":         {do("POST", "/api/jobs", `{"kind":"gc"}`, "X-Warmctl", "1"), 401},
-		"another site's form":        {do("POST", "/api/jobs", `{"kind":"gc"}`, "Cookie", cookie+"="+s.Token()), 403},
+		"another site's form":        {do("POST", "/api/jobs", `{"kind":"gc"}`, "Cookie", s.cookie+"="+s.Token()), 403},
 		"another site's login":       {do("POST", "/api/login", `{"token":"`+s.Token()+`"}`), 403},
 		"login with a wrong token":   {do("POST", "/api/login", `{"token":"x"}`, "X-Warmctl", "1"), 401},
 		"login with an empty token":  {do("POST", "/api/login", `{"token":""}`, "X-Warmctl", "1"), 401},

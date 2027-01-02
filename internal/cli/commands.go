@@ -86,7 +86,7 @@ func (c *common) check() error {
 		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
 }
 
-func runUp(ctx context.Context, args []string, stdout, _ io.Writer) (err error) {
+func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	fs := newFlags("up")
 	var c common
 	c.register(fs)
@@ -118,7 +118,7 @@ func runUp(ctx context.Context, args []string, stdout, _ io.Writer) (err error) 
 			return err
 		}
 	}
-	page, err := openPage(ctx, *web, args, &o, backend{state: c.state, sock: c.dockerSock})
+	page, err := openPage(ctx, *web, args, &o, backend{state: c.state, sock: c.dockerSock}, stderr)
 	if err != nil {
 		return err
 	}

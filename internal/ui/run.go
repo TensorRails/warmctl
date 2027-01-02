@@ -17,11 +17,12 @@ import (
 
 // Run is the page of one `warmctl up --web-ui`, served by that up itself: how
 // far the start is, then the engine, to talk to and to measure. It has nothing
-// that changes the host, so it asks for no token.
+// that changes the host.
 //
 // Until the engine serves, it does not look at the GPUs: another process that
 // opens the driver slows the restore down.
 type Run struct {
+	door
 	host    HostBackend
 	name    string // the host's
 	mux     *http.ServeMux
@@ -61,11 +62,13 @@ type runView struct {
 	Checks   []Check      `json:"checks"`
 }
 
-// NewRun makes the page of the up that command started now.
-func NewRun(command string, host HostBackend) *Run {
+// NewRun makes the page of the up that command started now. It asks for the
+// token, unless that is "".
+func NewRun(command, token string, host HostBackend) *Run {
 	now := time.Now()
-	r := &Run{host: host, mux: http.NewServeMux(), job: &job{record: record{ID: strconv.FormatInt(now.UnixNano(), 36),
-		Kind: "up", Command: command, Request: Request{Kind: "up"}, Started: now, State: running}}}
+	r := &Run{door: door{token, "warmctl_up"}, host: host, mux: http.NewServeMux()}
+	r.job = &job{record: record{ID: strconv.FormatInt(now.UnixNano(), 36),
+		Kind: "up", Command: command, Request: Request{Kind: "up"}, Started: now, State: running}}
 	r.name, _ = os.Hostname()
 	files, _ := fs.Sub(static, "static")
 	r.mux.Handle("GET /", http.FileServerFS(files))
@@ -83,8 +86,9 @@ func NewRun(command string, host HostBackend) *Run {
 		"POST /api/chat":          r.chat,
 		"POST /api/bench":         r.benchmark,
 	} {
-		r.mux.HandleFunc(pattern, answer(fn))
+		r.mux.HandleFunc(pattern, r.behind(fn))
 	}
+	r.mux.HandleFunc("POST /api/login", r.login)
 	return r
 }
 

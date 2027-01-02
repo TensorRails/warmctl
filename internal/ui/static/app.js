@@ -8,7 +8,7 @@ const S = { host: null, live: null, storage: null, catalog: null, model: null, s
 async function api(path, body) {
   const r = await fetch('api/' + path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Warmctl': '1' }, body: JSON.stringify(body) });
   const out = await r.json().catch(() => ({}));
-  if (r.status === 401 && path !== 'login') showLogin();
+  if (r.status === 401) showLogin();
   if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
   return out;
 }
@@ -653,15 +653,6 @@ $('buildForm').addEventListener('input', buildPreview);
 $('snapSearch').addEventListener('input', draw);
 
 // ── Start ───────────────────────────────────────────────────────────────
-function showLogin(error) {
-  $('app').hidden = true; $('login').hidden = false;
-  $('loginError').hidden = !error; $('loginError').textContent = error || '';
-}
-async function login(token) {
-  try { await api('login', { token: token.trim() }); } catch (e) { showLogin(e.message); return; }
-  $('loginForm').reset();
-  await start();
-}
 async function start() {
   const r = await fetch('api/live');
   if (r.status === 401) return showLogin();
@@ -675,7 +666,4 @@ setInterval(() => { if (!document.hidden && !$('app').hidden) refresh(); }, 3000
 setInterval(() => { if (!document.hidden && !$('app').hidden) readHistory().catch(() => {}); }, 5000);
 addEventListener('hashchange', route);
 setSource('hub');
-{
-  const token = /^#token=(\w+)$/.exec(location.hash);
-  if (token) { history.replaceState(null, '', location.pathname); login(token[1]); } else start();
-}
+enter();

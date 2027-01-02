@@ -110,7 +110,7 @@ func (p page) until(events <-chan string, what string) string {
 // start is a run whose up has begun, with its log.
 func start(t *testing.T, h HostBackend) (*Run, *progress.Log, page) {
 	t.Helper()
-	r := NewRun("warmctl up /snaps/x --web-ui :8080", h)
+	r := NewRun("warmctl up /snaps/x --web-ui :8080", "", h)
 	p := progress.New(io.Discard, progress.Plain)
 	p.Watch(r.Event)
 	web := httptest.NewServer(r)
@@ -306,5 +306,46 @@ func TestRunPage(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 403 {
 		t.Errorf("without X-Warmctl: HTTP %d", res.StatusCode)
+	}
+}
+
+// With a token, the page itself is all that is open. Its cookie is the port's:
+// another up of the host has its own.
+func TestRunToken(t *testing.T) {
+	r := NewRun("warmctl up /snaps/x --web-ui :8080", "SECRET", &looked{})
+	do := func(method, path, body string, header ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://h:8080"+path, strings.NewReader(body))
+		req.Header.Set("X-Warmctl", "1")
+		for i := 0; i < len(header); i += 2 {
+			req.Header.Set(header[i], header[i+1])
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+	for _, path := range []string{"/", "/run.js"} {
+		if w := do("GET", path, ""); w.Code != 200 || strings.Contains(w.Body.String(), "SECRET") {
+			t.Errorf("%s: HTTP %d", path, w.Code)
+		}
+	}
+	for path, method := range map[string]string{"/api/run": "GET", "/api/events": "GET", "/api/host": "GET", "/api/gpus": "GET",
+		"/api/history": "GET", "/api/history/engine": "GET", "/api/stars": "GET", "/api/chat": "POST", "/api/bench": "POST"} {
+		if w := do(method, path, "{}"); w.Code != 401 {
+			t.Errorf("%s without the token: HTTP %d", path, w.Code)
+		}
+	}
+	if w := do("POST", "/api/login", `{"token":"secret"}`); w.Code != 401 {
+		t.Errorf("another token: HTTP %d", w.Code)
+	}
+	w := do("POST", "/api/login", `{"token":" SECRET\n"}`)
+	set := strings.Split(w.Header().Get("Set-Cookie"), ";")[0]
+	if w.Code != 200 || set != "warmctl_up_8080=SECRET" {
+		t.Fatalf("login: HTTP %d, %q", w.Code, set)
+	}
+	if w := do("GET", "/api/run", "", "Cookie", set); w.Code != 200 || strings.Contains(w.Body.String(), "SECRET") {
+		t.Errorf("signed in: HTTP %d, %s", w.Code, w.Body)
+	}
+	if w := do("GET", "/api/run", "", "Cookie", "warmctl_up_8081=SECRET"); w.Code != 401 {
+		t.Errorf("another port's cookie: HTTP %d", w.Code)
 	}
 }

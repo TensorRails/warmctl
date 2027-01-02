@@ -101,6 +101,28 @@ async function readEvents(path, body, signal, on) {
 // drawStars fills the badge.
 const drawStars = () => fetch('api/stars').then(r => r.json()).then(({ stars: n }) => { $('stars').hidden = !n; $('stars').textContent = count(n); $('github').setAttribute('aria-label', `warmctl on GitHub${n ? ', ' + plural(n, 'star') : ''}`); });
 
+// ── Signing in ──────────────────────────────────────────────────────────
+// Each page has its own start, which shows the sign-in when the server wants it.
+function showLogin(error) {
+  $('app').hidden = true; $('login').hidden = false;
+  $('loginError').hidden = !error; $('loginError').textContent = error || '';
+}
+// login takes the token, or the whole address that has it.
+async function login(text) {
+  const body = JSON.stringify({ token: text.trim().replace(/^.*#token=/, '') });
+  try {
+    const r = await fetch('api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Warmctl': '1' }, body });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  } catch (e) { showLogin(e.message); return; }
+  $('loginForm').reset();
+  start();
+}
+// enter starts the page, with the token of its address if that has one.
+function enter() {
+  const token = /^#token=(\w+)$/.exec(location.hash);
+  if (token) { history.replaceState(null, '', location.pathname); login(token[1]); } else start();
+}
+
 // ── Buttons ─────────────────────────────────────────────────────────────
 const press = (id, to) => $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.to === to));
 async function copy(text, button) {

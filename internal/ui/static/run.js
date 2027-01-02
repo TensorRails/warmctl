@@ -25,7 +25,7 @@ function drawHead() {
   const time = lost ? '' : now === 'start' ? seconds().toFixed(1) + ' s' : now === 'ready' ? `ready in ${span(S.run.seconds)}` : '';
   put($('head'), html`<h1 class="${text[1]}"><span>${text[0]} ${time && html`<span class="time">${time}</span>`}</span></h1><button type="button" class="cmd" data-act="copy" title="Copy">${S.run.command}</button>`);
   document.title = `${lost ? '!' : { start: Math.floor(seconds()) + ' s', ready: '✓', failed: '!', stopped: '■' }[now]} ${name}`;
-  $('hostName').textContent = S.run.host;
+  $('hostPill').hidden = false; $('hostName').textContent = S.run.host;
   $('hostDot').className = `dot ${lost || now === 'failed' ? 'bad' : now === 'ready' ? 'good' : 'none'}`;
 }
 function drawStart() {
@@ -47,10 +47,12 @@ function drawLog() {
     if (el.textContent !== text) { el.textContent = text; if (low) el.scrollTop = el.scrollHeight; }
   }
 }
+// again waits for the next up on this address. That has another token.
+const again = () => setInterval(() => fetch('api/run').then(r => { if (r.ok || r.status === 401) location.reload(); }).catch(() => {}), 1000);
 function follow() {
   const from = new EventSource('api/events');
   from.onopen = () => { S.log = []; S.lost = false; };
-  from.onerror = () => { S.lost = true; if (S.run) drawHead(); else put($('head'), html`<h1 class="bad"><span>warmctl up does not answer</span></h1>`); };
+  from.onerror = () => { S.lost = true; if (from.readyState === EventSource.CLOSED) again(); if (S.run) drawHead(); else put($('head'), html`<h1 class="bad"><span>warmctl up does not answer</span></h1>`); };
   from.addEventListener('log', e => { S.log.push(...JSON.parse(e.data)); drawLog(); });
   const take = e => {
     const was = S.run && stateOf(), run = JSON.parse(e.data);
@@ -71,7 +73,7 @@ function follow() {
   from.addEventListener('run', take);
   from.addEventListener('end', e => {
     take(e); from.close();
-    setInterval(() => get('run').then(() => location.reload()).catch(() => {}), 1000); // until the next up
+    again();
   });
 }
 
@@ -218,5 +220,12 @@ addEventListener('hashchange', route);
 setInterval(() => { if (S.run && !S.lost && stateOf() === 'start') { drawHead(); drawStart(); } }, 100);
 setInterval(() => { if (S.run) readHistory().catch(() => {}); }, 5000);
 setInterval(() => { if (S.run) readHost().catch(() => {}); }, 2000);
-drawStars().catch(() => {});
-follow();
+$('loginForm').addEventListener('submit', e => { e.preventDefault(); login(e.target.elements.token.value); });
+async function start() {
+  const r = await fetch('api/run').catch(() => null);
+  if (r?.status === 401) { showLogin(); $('loginForm').elements.token.focus(); return; }
+  $('login').hidden = true; $('app').hidden = false;
+  drawStars().catch(() => {});
+  follow();
+}
+enter();

@@ -7,8 +7,8 @@
   charts of the engines and the GPUs. Its jobs and engines outlive it.
   See [docs/ui.md](docs/ui.md).
 - `up --web-ui :8080` serves a page of that run: the start with its stages and
-  log, then a chat, a quick benchmark, charts and the host's checks. It has no
-  password.
+  log, then a chat, a quick benchmark, charts and the host's checks. Outside the
+  loopback it asks for a token, which `up` prints to stderr.
 - `up` shows how much of the snapshot it has read, and waits up to 15 s for GPUs
   that have not joined NVLink yet, as on a host that has just booted.
 - The web console shows an `up` of another terminal as starting until its engine

@@ -7,7 +7,6 @@ package ui
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -192,11 +191,11 @@ type Options struct {
 
 // Server is the console.
 type Server struct {
-	o     Options
-	b     Backend
-	jobs  *jobs
-	token string
-	mux   *http.ServeMux
+	o    Options
+	b    Backend
+	jobs *jobs
+	door
+	mux *http.ServeMux
 
 	mu      sync.Mutex
 	hfToken string
@@ -218,7 +217,8 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{o: o, b: o.Backend, token: token, jobs: newJobs(filepath.Join(dir, "jobs"), o.Program)}
+	s := &Server{o: o, b: o.Backend, door: door{token, "warmctl_ui"},
+		jobs: newJobs(filepath.Join(dir, "jobs"), o.Program)}
 	if s.hfToken = hf.Token(); s.hfToken != "" {
 		s.hfFrom = "host"
 	}
@@ -278,12 +278,7 @@ func (s *Server) routes() {
 		"GET /api/model":                  s.inspectModel,
 		"POST /api/hf/token":              s.setHubToken,
 	} {
-		s.mux.HandleFunc(pattern, answer(func(w http.ResponseWriter, r *http.Request) error {
-			if !s.signedIn(r) {
-				return refuse(http.StatusUnauthorized, "sign in with the console's token")
-			}
-			return fn(w, r)
-		}))
+		s.mux.HandleFunc(pattern, s.behind(fn))
 	}
 }
 
@@ -317,33 +312,6 @@ func guard(next http.Handler, w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	}
 	next.ServeHTTP(w, r)
-}
-
-const cookie = "warmctl_ui"
-
-func (s *Server) signedIn(r *http.Request) bool {
-	got, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if c, err := r.Cookie(cookie); err == nil && !bearer {
-		got = c.Value
-	}
-	return s.isToken(got)
-}
-
-func (s *Server) isToken(got string) bool {
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
-}
-
-func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Token string `json:"token"`
-	}
-	if err := readJSON(r, &in); err != nil || !s.isToken(strings.TrimSpace(in.Token)) {
-		writeError(w, http.StatusUnauthorized, errors.New("this is not the console's token"))
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: s.token, Path: "/", HttpOnly: true, Secure: r.TLS != nil,
-		SameSite: http.SameSiteStrictMode, MaxAge: 30 * 24 * 3600})
-	_ = writeJSON(w, map[string]bool{"ok": true})
 }
 
 // cached keeps an answer that takes long to get.

@@ -17,7 +17,7 @@ Flags:
         gateway address (default 127.0.0.1:8000)
   --web-ui string
         serve a page of this run on this address: the start, then a chat, a benchmark
-        and metrics; :8080 is every address, without a password
+        and metrics; :8080 is every address, and asks for the token that up prints
   --gpus string
         GPU indices (default: the first free GPUs of the snapshot's model)
   --id string

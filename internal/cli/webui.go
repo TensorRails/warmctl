@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -16,7 +18,7 @@ import (
 )
 
 const webUIUsage = "serve a page of this run on this address: the start, then a chat, a benchmark and metrics; " +
-	":8080 is every address, without a password"
+	":8080 is every address, and asks for the token that up prints"
 
 // runPage is the page of --web-ui; nil without the flag.
 type runPage struct {
@@ -27,8 +29,11 @@ type runPage struct {
 }
 
 // openPage serves the page of this up from its first moment, before the
-// snapshot is read: whoever waits for the start sees all of it.
-func openPage(ctx context.Context, listen string, args []string, o *restore.Options, b backend) (*runPage, error) {
+// snapshot is read: whoever waits for the start sees all of it. The network
+// needs a token, which goes to stderr: the log is for the page and for files
+// that others read.
+func openPage(ctx context.Context, listen string, args []string, o *restore.Options, b backend,
+	stderr io.Writer) (*runPage, error) {
 	if listen == "" {
 		return nil, nil
 	}
@@ -40,14 +45,17 @@ func openPage(ctx context.Context, listen string, args []string, o *restore.Opti
 		return nil, fmt.Errorf("--web-ui %s: %w", listen, err)
 	}
 	addr := l.Addr().(*net.TCPAddr)
-	p := &runPage{Run: ui.NewRun("warmctl "+ui.Shell(append([]string{"up"}, args...)), b)}
+	where, token := o.TLS.URL(address(addr)), ""
+	if !addr.IP.IsLoopback() {
+		token = rand.Text()
+	}
+	p := &runPage{Run: ui.NewRun("warmctl "+ui.Shell(append([]string{"up"}, args...)), token, b)}
 	p.ctx, p.stop = context.WithCancel(ctx)
 	p.server = &http.Server{Handler: p.Run, ReadHeaderTimeout: 10 * time.Second}
 	o.Progress.Watch(p.Event)
-	o.Progress.Printf("web ui on %s", o.TLS.URL(address(addr)))
-	if !addr.IP.IsLoopback() {
-		o.Progress.Printf("warning: the web ui has no password: whoever reaches port %d uses the model and reads this log",
-			addr.Port)
+	o.Progress.Printf("web ui on %s", where)
+	if token != "" {
+		fmt.Fprintf(stderr, "\nweb ui: %s/#token=%s\ntoken:  %s\n\n", where, token, token)
 	}
 	go func() { _ = p.server.Serve(o.TLS.Listen(l)) }()
 	go p.Watch(p.ctx)
