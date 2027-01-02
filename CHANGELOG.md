@@ -16,6 +16,9 @@
 - `build` and `pull` take `hf://ORG/MODEL[@REVISION]`. `HF_TOKEN` or the host's `hf`
   login opens gated models.
 - `build --push DESTINATION` pushes the snapshot once it is built.
+- `pull` writes pieces in 4 MiB blocks, not the 16 KiB that TLS hands over. With its
+  state on a shared file system it crawled: many small writes to one file wait for
+  each other there.
 - `gc --dry-run` says how much it would free, `verify` shows its progress, and
   `compress` lists its copy among the host's snapshots.
 
