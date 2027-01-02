@@ -1,17 +1,20 @@
 exit 0
 --- stdout
-Download a snapshot and print its directory. `warmctl up NAME` pulls by itself.
+Download a snapshot, or a model of Hugging Face to build one from, and print its directory.
+`warmctl up NAME` pulls by itself.
 
 Usage:
-  warmctl pull NAME[:TAG]|oci://REGISTRY/REPO[:TAG]|dir:PATH [flags]
+  warmctl pull NAME[:TAG]|oci://REGISTRY/REPO[:TAG]|dir:PATH|hf://ORG/MODEL[@REVISION] [flags]
 
 Examples:
   warmctl pull qwen3-8b
   warmctl pull ghcr.io/you/qwen3-8b --output /snaps/qwen3-8b
+  warmctl pull hf://Qwen/Qwen3-8B
 
 Flags:
   --output string
-        snapshot directory to create (default: <state>/pulled/<digest>)
+        directory to create (default: <state>/pulled/<digest>, for a Hugging Face model
+        <state>/models/ORG/NAME)
   --in-place
         restore in this container, without Docker: the same as --mode in-place
   --progress string

@@ -174,19 +174,19 @@ func hashLayer(ctx context.Context, open func() (io.ReadCloser, error), size int
 	return digest.NewDigestFromBytes(digest.SHA256, h.Sum(nil)), err
 }
 
-// buffers are the copy buffers of every transfer: 4 MiB reads keep syscalls
+// buffers are the copy buffers of every transfer: 4 MiB writes keep syscalls
 // and hashing calls few at multi-GB/s rates without churning the heap.
 var buffers = sync.Pool{New: func() any { b := make([]byte, 4<<20); return &b }}
 
+// copyBuffered fills its buffer before it writes: TLS hands over 16 KiB at a
+// time, and on a network file system writes that small to one file wait for
+// each other.
 func copyBuffered(ctx context.Context, w io.Writer, r io.Reader) (int64, error) {
 	buf := buffers.Get().(*[]byte)
 	defer buffers.Put(buf)
 	var total int64
 	for {
-		if err := ctx.Err(); err != nil {
-			return total, err
-		}
-		n, err := r.Read(*buf)
+		n, err := fill(ctx, r, *buf)
 		if n > 0 {
 			if _, werr := w.Write((*buf)[:n]); werr != nil {
 				return total, werr
@@ -200,6 +200,22 @@ func copyBuffered(ctx context.Context, w io.Writer, r io.Reader) (int64, error) 
 			return total, err
 		}
 	}
+}
+
+// fill reads until p is full or r fails, with io.EOF at the end of r.
+func fill(ctx context.Context, r io.Reader, p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		k, err := r.Read(p[n:])
+		n += k
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // sources read layers' bytes from the snapshot in dir.

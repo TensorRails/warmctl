@@ -35,12 +35,22 @@ func runDoctor(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
+	failed := examine(ctx, *sock, *inPlace, dirs, stdout, func(mark, name, detail string) {
+		fmt.Fprintf(stdout, "%s %-16s %s\n", mark, name, detail)
+	})
+	if failed > 0 {
+		return fmt.Errorf("%d checks failed: see above", failed)
+	}
+	return nil
+}
+
+// examine runs doctor's checks, hands each to line and returns how many
+// failed. The mode it checks goes to stdout.
+func examine(ctx context.Context, sock string, inPlace bool, dirs []string, stdout io.Writer,
+	line func(mark, name, detail string)) int {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	failed := 0
-	line := func(mark, name, detail string) {
-		fmt.Fprintf(stdout, "%s %-16s %s\n", mark, name, detail)
-	}
 	check := func(name string, ok bool, detail string) {
 		mark := "ok  "
 		if !ok {
@@ -49,18 +59,16 @@ func runDoctor(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		line(mark, name, detail)
 	}
 	if accel.Host() == accel.AMD {
-		return doctorAMD(ctx, dirs, check, line, &failed)
+		doctorAMD(ctx, dirs, check, line)
+		return failed
 	}
-	if *inPlace || noSocket(*sock) {
-		doctorInPlace(ctx, *sock, *inPlace, dirs, stdout, check, line)
+	if inPlace || noSocket(sock) {
+		doctorInPlace(ctx, sock, inPlace, dirs, stdout, check, line)
 	} else {
-		doctorDocker(ctx, *sock, dirs, stdout, check, line)
+		doctorDocker(ctx, sock, dirs, stdout, check, line)
 	}
 	check("kernel", true, host.Kernel())
-	if failed > 0 {
-		return fmt.Errorf("%d checks failed: %s", failed, strings.TrimSpace("see above"))
-	}
-	return nil
+	return failed
 }
 
 // noSocket is whether nothing is at sock. A socket no daemon answers on is
@@ -226,7 +234,7 @@ func checkHardware(dirs []string, gpus []host.GPU, check func(string, bool, stri
 // doctorAMD checks what AMD snapshots need: they run in place under DMTCP in
 // the ROCm runtime image, without Docker, CRIU or the NVIDIA runtime.
 func doctorAMD(ctx context.Context, dirs []string, check func(string, bool, string),
-	line func(string, string, string), failed *int) error {
+	line func(string, string, string)) {
 	gpus, err := host.Inventory(ctx)
 	if err == nil {
 		check("gpus", true, fmt.Sprintf("%d x %s (%s), amdgpu %s", len(gpus), gpus[0].Name, gpus[0].Arch, gpus[0].Driver))
@@ -256,10 +264,6 @@ func doctorAMD(ctx context.Context, dirs []string, check func(string, bool, stri
 		check("libkfdreplay", true, fmt.Sprintf("%s at %s", orResearch(lib.Version), lib.Path))
 	}
 	check("kernel", true, host.Kernel())
-	if *failed > 0 {
-		return fmt.Errorf("%d checks failed: see above", *failed)
-	}
-	return nil
 }
 
 func orResearch(v string) string {

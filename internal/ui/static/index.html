@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>warmctl</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script defer src="common.js"></script>
+<script defer src="charts.js"></script>
+<script defer src="glyphs.js"></script>
+<script defer src="app.js"></script>
+<script defer src="wave.js"></script>
+</head>
+<body>
+<canvas id="wave" aria-hidden="true"></canvas>
+<header>
+  <div class="brand"><img src="mark.svg" alt=""><strong>warmctl</strong></div>
+  <div class="meta">
+    <a href="#host" id="hostPill" class="env-pill" hidden></a>
+    <div class="seg" id="theme" role="group" aria-label="Appearance">
+      <button type="button" data-act="theme" data-to="dark" aria-label="Dark" title="Dark">☾</button>
+      <button type="button" data-act="theme" data-to="light" aria-label="Light" title="Light">☀</button>
+      <button type="button" data-act="theme" data-to="" aria-label="As the system" title="As the system">◐</button>
+    </div>
+    <a id="github" class="github" href="https://github.com/TensorRails/warmctl" target="_blank" rel="noopener noreferrer" aria-label="warmctl on GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><b id="stars" hidden></b></a>
+  </div>
+</header>
+
+<section id="login" hidden>
+  <h1>warmctl</h1>
+  <form id="loginForm"><div class="field glass"><input type="password" name="token" aria-label="Access token" placeholder="Token that warmctl ui printed" autocomplete="off" required><button class="primary">Sign in</button></div></form>
+  <p id="loginError" class="job-error" role="alert" hidden></p>
+</section>
+
+<div id="app" hidden>
+<div class="controls">
+  <div class="dock glass">
+    <nav aria-label="Sections">
+      <a href="#serve">Serve <b id="navServe" hidden></b></a>
+      <a href="#build">Build <b id="navBuild" hidden></b></a>
+      <a href="#storage">Storage <b id="navStorage" hidden></b></a>
+      <a href="#host">Host <b id="navHost" class="warn" hidden>!</b></a>
+    </nav>
+    <button type="button" class="primary" data-act="serve-sheet" title="Serve any path or registry reference">Custom</button>
+  </div>
+  <div id="notice" role="status" aria-live="polite" hidden><span id="noticeText"></span><button type="button" class="plain" data-act="notice-close" aria-label="Close">✕</button></div>
+</div>
+
+<main>
+  <section id="view-serve" class="view" hidden>
+    <div id="serveHead" class="headline"></div>
+    <div id="attention" class="stack"></div>
+    <div id="tiles" class="tiles panel"></div>
+    <div class="jobs" data-jobs="up down pull"></div>
+    <section class="panel" id="runningPanel"><div class="bar"><h2>Running</h2></div><div id="running" class="rows"></div><p id="runningError" class="empty" hidden></p></section>
+    <section class="panel"><div class="bar"><h2>Ready</h2></div><div id="ready" class="rows"></div><p id="readyEmpty" class="empty" hidden></p></section>
+    <details class="panel fold"><summary><h2>Activity</h2></summary>
+      <div class="scroll"><table><tbody id="activity"></tbody></table></div>
+    </details>
+  </section>
+
+  <section id="view-build" class="view" hidden>
+    <div class="viewhead"><h1>Build</h1><button type="button" class="plain" data-act="token-sheet" id="tokenButton">HF token</button></div>
+    <div class="jobs" data-jobs="build pull"></div>
+    <section class="panel">
+      <div class="bar">
+        <div class="seg" id="source"><button type="button" data-act="source" data-to="hub">Hugging Face</button><button type="button" data-act="source" data-to="dir">On disk</button></div>
+        <form id="searchForm"><input name="q" type="search" aria-label="Search Hugging Face" placeholder="Search Hugging Face" autocomplete="off" spellcheck="false"></form>
+        <form id="dirForm" hidden><input id="dirInput" name="dir" aria-label="Model directory on this host" placeholder="/models/my-llama" spellcheck="false"></form>
+      </div>
+      <div id="chips" class="makers"></div>
+      <div class="hf-split" id="split"><div class="hf-list"><table><colgroup><col><col class="c-params"><col class="c-size"><col class="c-fits"></colgroup><tbody id="found"></tbody></table></div><div class="pad stack" id="chosen">
+        <div class="stack" id="detail"></div>
+        <form id="buildForm" class="stack" hidden>
+          <div class="fields">
+            <div class="ctrl"><label for="bName">Name</label><input id="bName" name="output" spellcheck="false"></div>
+            <div class="ctrl"><label for="bContext">Context</label><input id="bContext" name="context" type="number" min="1024" step="1024" placeholder="auto"></div>
+          </div>
+          <details class="more"><summary>More</summary><div class="stack">
+            <div class="ctrl"><label for="bTo">Push to</label><input id="bTo" name="to" spellcheck="false" placeholder="oci://registry/repo:tag"></div>
+            <div class="fields"><div class="ctrl"><label for="bGpus">GPUs</label><input id="bGpus" name="gpus" spellcheck="false" placeholder="auto"></div>
+            <div class="ctrl"><label for="bParallel">Tensor parallel size</label><input id="bParallel" name="parallel" type="number" min="1" placeholder="1"></div></div>
+            <div class="ctrl"><label for="bExtra">vLLM flags</label><input id="bExtra" name="extra" placeholder="--max-num-seqs 64" spellcheck="false"></div>
+            <div class="inline checks"><label class="check"><input type="checkbox" name="compress"><span>Compress</span></label><label class="check"><input type="checkbox" name="plain_http"><span>Plain HTTP registry</span></label></div>
+          </div></details>
+          <div id="buildNotes" class="stack"></div>
+          <div class="foot"><button type="button" class="plain" data-act="copy-command" id="buildCommand">Copy command</button><button id="buildButton" class="primary" disabled>Build</button></div>
+        </form>
+      </div></div>
+    </section>
+  </section>
+
+  <section id="view-storage" class="view" hidden>
+    <div class="viewhead"><h1>Storage</h1><button type="button" id="gcButton" data-act="gc" hidden></button></div>
+    <section class="panel pad" id="disk" aria-label="What takes the disk"></section>
+    <div class="jobs" data-jobs="pull push mirror verify compress gc"></div>
+    <section class="panel">
+      <div class="bar"><div class="seg" id="snapFilter"><button type="button" data-act="filter" data-to="fits">This GPU</button><button type="button" data-act="filter" data-to="local">On disk</button><button type="button" data-act="filter" data-to="all">All</button></div>
+        <input id="snapSearch" type="search" placeholder="Filter" aria-label="Filter snapshots"></div>
+      <div id="snapshots" class="rows"></div><p id="snapEmpty" class="empty" hidden></p>
+    </section>
+    <section class="panel" id="modelsPanel"><div class="bar"><h2>Models</h2></div><div id="models" class="rows"></div></section>
+  </section>
+
+  <section id="view-host" class="view" hidden>
+    <div class="viewhead"><h1>Host</h1><div class="seg" id="hostRange" role="group" aria-label="Period"></div></div>
+    <section class="panel"><div class="scroll"><table><tbody id="gpus"></tbody></table></div><div id="hostCharts" class="charts"></div></section>
+    <details class="panel fold" id="checksFold"><summary><h2>Checks</h2><span id="checksBadge"></span></summary><div id="checks"></div><div id="fixAll"></div></details>
+    <details class="panel fold"><summary><h2>Remote access</h2><span id="accessBadge" class="inline"></span></summary><div class="pad stack" id="access"></div></details>
+    <details class="panel fold"><summary><h2>Registry</h2><span id="ping"></span></summary><dl id="paths"></dl></details>
+    <details class="panel fold"><summary><h2>Supported GPUs</h2></summary><div class="scroll hw"><table><tbody id="hardware"></tbody></table></div></details>
+  </section>
+</main>
+</div>
+
+<div id="tip" class="tip" role="status" hidden></div>
+<dialog id="sheet"><div class="sheet-head"><div><h2 id="sheetTitle"></h2><p id="sheetAbout"></p></div><button type="button" class="plain" data-act="sheet-close" aria-label="Close">✕</button></div><div id="sheetBody"></div></dialog>
+</body>
+</html>

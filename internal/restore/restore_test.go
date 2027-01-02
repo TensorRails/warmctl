@@ -2,11 +2,13 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/dmtcp"
 	"github.com/TensorRails/warmctl/v2/internal/host"
@@ -446,5 +448,38 @@ func TestWakeErrorFabricHint(t *testing.T) {
 	r.m.Hardware.Row.TopologyClass = "pcie"
 	if err := r.wakeError(base); err != base {
 		t.Errorf("pcie GPU should pass through: %v", err)
+	}
+}
+
+// GPUs that join NVLink a moment later are waited for; another fault, and a
+// fabric that never comes, are not.
+func TestJoined(t *testing.T) {
+	other := errors.New("other")
+	for name, c := range map[string]struct {
+		answers []error // the last one repeats
+		want    error
+		calls   int // 0: any
+	}{
+		"at once":     {[]error{nil}, nil, 1},
+		"in a moment": {[]error{errNoFabric, errNoFabric, nil}, nil, 3},
+		"another":     {[]error{errNoFabric, other}, other, 2},
+		"never":       {[]error{errNoFabric}, errNoFabric, 0},
+	} {
+		calls := 0
+		_, err := joined(context.Background(), 50*time.Millisecond, func() ([]host.GPU, error) {
+			calls++
+			if err := c.answers[min(calls, len(c.answers))-1]; err != nil {
+				return nil, fmt.Errorf("GPU 1 has %w", err)
+			}
+			return nil, nil
+		})
+		if !errors.Is(err, c.want) || c.calls > 0 && calls != c.calls || c.calls == 0 && calls < 3 {
+			t.Errorf("%s: %v after %d calls", name, err, calls)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := joined(ctx, time.Hour, func() ([]host.GPU, error) { return nil, errNoFabric }); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled: %v", err)
 	}
 }

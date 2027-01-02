@@ -31,16 +31,18 @@ type helpText struct {
 var helpTexts = map[string]helpText{
 	"build": {
 		about: "Start vLLM, warm it up and snapshot it into a directory that `warmctl up` serves. Give it a\n" +
-			"model's directory, or a profile with settings tuned for a model and a GPU. Flags of\n" +
-			"`vllm serve` go after --.",
-		usage: []string{"MODEL_DIR [flags] [-- VLLM_FLAGS]", "PROFILE_ID|FILE.yaml --model-dir DIR [flags] [-- VLLM_FLAGS]"},
+			"model's directory, a model of Hugging Face, or a profile with settings tuned for a model\n" +
+			"and a GPU. Flags of `vllm serve` go after --.",
+		usage: []string{"MODEL_DIR|hf://ORG/MODEL [flags] [-- VLLM_FLAGS]",
+			"PROFILE_ID|FILE.yaml --model-dir DIR [flags] [-- VLLM_FLAGS]"},
 		examples: []string{
 			"warmctl build /models/my-llama",
 			"warmctl build /models/my-llama-70b --output /snaps/llama -- --tensor-parallel-size 4 --max-model-len 32768",
+			"warmctl build hf://Qwen/Qwen3-8B --push dir:/mnt/shared/qwen3-8b",
 			"warmctl build qwen3-8b-h100-tp1 --model-dir /models/qwen3-8b",
 			"warmctl build /models/my-llama --print-profile > my-llama.yaml    # to edit and keep in git",
 		},
-		common: []string{"model-dir", "output", "gpus", "in-place", "print-profile", "compress", "progress"},
+		common: []string{"model-dir", "output", "gpus", "in-place", "print-profile", "compress", "push", "progress"},
 		hidden: []string{"cuda-execution", "backend"},
 	},
 	"up": {
@@ -50,9 +52,10 @@ var helpTexts = map[string]helpText{
 		examples: []string{
 			"warmctl up qwen3-8b --listen 0.0.0.0:8000",
 			"warmctl up /snaps/qwen3-8b --gpus 3 --id qwen-a --listen 127.0.0.1:8001",
+			"warmctl up qwen3-8b --web-ui :8080    # with a page of the start, a chat and a benchmark",
 			"warmctl up qwen3-8b --in-place    # in a container without Docker",
 		},
-		common: []string{"listen", "gpus", "id", "in-place", "accept-license", "tls-cert", "tls-key", "progress"},
+		common: []string{"listen", "web-ui", "gpus", "id", "in-place", "accept-license", "tls-cert", "tls-key", "progress"},
 	},
 	"ps": {
 		about: "List the instances serving on this host through Docker.",
@@ -82,10 +85,15 @@ var helpTexts = map[string]helpText{
 		},
 	},
 	"pull": {
-		about:    "Download a snapshot and print its directory. `warmctl up NAME` pulls by itself.",
-		usage:    []string{"NAME[:TAG]|oci://REGISTRY/REPO[:TAG]|dir:PATH [flags]"},
-		examples: []string{"warmctl pull qwen3-8b", "warmctl pull ghcr.io/you/qwen3-8b --output /snaps/qwen3-8b"},
-		common:   []string{"output", "in-place", "progress"},
+		about: "Download a snapshot, or a model of Hugging Face to build one from, and print its directory.\n" +
+			"`warmctl up NAME` pulls by itself.",
+		usage: []string{"NAME[:TAG]|oci://REGISTRY/REPO[:TAG]|dir:PATH|hf://ORG/MODEL[@REVISION] [flags]"},
+		examples: []string{
+			"warmctl pull qwen3-8b",
+			"warmctl pull ghcr.io/you/qwen3-8b --output /snaps/qwen3-8b",
+			"warmctl pull hf://Qwen/Qwen3-8B",
+		},
+		common: []string{"output", "in-place", "progress"},
 	},
 	"mirror": {
 		about: "Copy models from the registry to another one or to a directory. DESTINATION is a registry\n" +
@@ -114,6 +122,14 @@ var helpTexts = map[string]helpText{
 		usage:    []string{"[flags]"},
 		examples: []string{"warmctl doctor", "warmctl doctor --in-place    # in a container without Docker"},
 		common:   []string{"in-place"},
+	},
+	"ui": {
+		about: "Serve the web console of this host: check it, build a model of Hugging Face into a snapshot,\n" +
+			"serve snapshots, try them and manage the disk. Its buttons run these same commands, and the\n" +
+			"instances it starts outlive it.",
+		usage:    []string{"[flags]"},
+		examples: []string{"sudo warmctl ui", "sudo warmctl ui --listen 0.0.0.0:8088 --tls-cert cert.pem --tls-key key.pem"},
+		common:   []string{"listen", "tls-cert", "tls-key"},
 	},
 	"hardware": {
 		about: "List the GPU models snapshots support and mark this host's.",
@@ -218,6 +234,9 @@ func progressFlag(fs *flag.FlagSet, format *string) (check func() error) {
 	fs.StringVar(format, "progress", progress.Auto, "progress format: auto (transfers drawn in place on a "+
 		"terminal, plain elsewhere), plain (lines only) or jsonl")
 	return func() error {
+		if *format == progress.Feed { // for warmctl ui, not for help
+			return nil
+		}
 		return oneOf("progress", *format, progress.Auto, progress.Plain, progress.JSONL)
 	}
 }

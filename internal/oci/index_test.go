@@ -14,6 +14,7 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
 
+	"github.com/TensorRails/warmctl/v2/internal/host"
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 )
 
@@ -78,6 +79,19 @@ func TestIndexChoose(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "1xh100-80gb-sxm-580.95.05: driver differs") ||
 		!strings.Contains(err.Error(), "1xb200-180gb-580.95.05: driver differs") {
 		t.Fatalf("refusal does not list the platforms: %v", err)
+	}
+	// A snapshot that only waits for its GPU is the whole answer.
+	gpu := []host.GPU{{UUID: "GPU-aaaa", Name: "NVIDIA B200"}}
+	_, err = Choose(ctx, reg, IndexTag, func(m manifest.Manifest) error {
+		if err := onlyB200(m); err != nil {
+			return err
+		}
+		_, err := host.Pick(gpu, 1, "NVIDIA B200", map[string]int{"GPU-aaaa": 1}, t.TempDir())
+		return err
+	})
+	if err == nil || !strings.HasPrefix(err.Error(), "the GPUs are busy: needs 1 free NVIDIA B200") ||
+		strings.Contains(err.Error(), "not a B200") {
+		t.Fatalf("a busy GPU is not named as the reason: %v", err)
 	}
 	if tag, err := Choose(ctx, reg, "1xh100-80gb-sxm-580.95.05", none); err != nil || tag != "1xh100-80gb-sxm-580.95.05" {
 		t.Fatalf("a snapshot tag must pass through: %q %v", tag, err)

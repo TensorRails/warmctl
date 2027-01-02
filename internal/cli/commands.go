@@ -15,6 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -83,13 +86,14 @@ func (c *common) check() error {
 		oneOf("cuda-execution", execution, "auto", "serial", "parallel", "parallel-all"))
 }
 
-func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
+func runUp(ctx context.Context, args []string, stdout, stderr io.Writer) (err error) {
 	fs := newFlags("up")
 	var c common
 	c.register(fs)
 	var o restore.Options
 	mode := registerUp(fs, &o)
 	accept := fs.Bool("accept-license", false, "accept the license of a model the catalog marks gated")
+	web := fs.String("web-ui", "", webUIUsage)
 	var of ociFlags
 	of.register(fs)
 	snap, err := parse(fs, args)
@@ -114,6 +118,11 @@ func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			return err
 		}
 	}
+	page, err := openPage(ctx, *web, args, &o, backend{state: c.state, sock: c.dockerSock}, stderr)
+	if err != nil {
+		return err
+	}
+	defer func() { page.end(err) }()
 	gate, err := chooseMode(ctx, fs, &o, where, c.dockerSock)
 	if err != nil {
 		return err
@@ -130,10 +139,16 @@ func runUp(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		return err
 	}
 	defer stopPull()
-	o.Snapshot, _ = filepath.Abs(snap)
+	return serveUp(ctx, snap, o, page)
+}
+
+// serveUp restores the snapshot in dir and serves it until ctx ends.
+func serveUp(ctx context.Context, dir string, o restore.Options, page *runPage) error {
+	o.Snapshot, _ = filepath.Abs(dir)
 	if o.ID == "" {
 		o.ID = filepath.Base(o.Snapshot)
 	}
+	page.restores(o)
 	if err := restore.Run(ctx, o); err != nil {
 		o.Progress.Printf("up failed: %v", err)
 		return err
@@ -378,13 +393,24 @@ func runPs(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if err := flagsOnly(fs, args); err != nil {
 		return err
 	}
-	files, _ := filepath.Glob(filepath.Join(*state, "restores", "*", "instance.json"))
 	dk, err := instances(ctx, *sock)
 	if err != nil {
 		return err
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSTATUS\tLISTEN\tUP\tSNAPSHOT")
+	eachInstance(ctx, dk, *state, func(inst restore.Instance, status string) {
+		if status == "running" || *all {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", inst.ID, status, inst.Listen,
+				time.Since(inst.Started).Round(time.Second), inst.Snapshot)
+		}
+	})
+	return tw.Flush()
+}
+
+// eachInstance hands fn every recorded instance and its container's state.
+func eachInstance(ctx context.Context, dk *docker.Client, state string, fn func(restore.Instance, string)) {
+	files, _ := filepath.Glob(filepath.Join(state, "restores", "*", "instance.json"))
 	for _, name := range files {
 		var inst restore.Instance
 		raw, err := os.ReadFile(name)
@@ -395,18 +421,15 @@ func runPs(ctx context.Context, args []string, stdout, _ io.Writer) error {
 		if st, err := dk.Inspect(ctx, inst.Container); err == nil {
 			status = st.State.Status
 		}
-		if status != "running" && !*all {
-			continue
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", inst.ID, status, inst.Listen,
-			time.Since(inst.Started).Round(time.Second), inst.Snapshot)
+		fn(inst, status)
 	}
-	return tw.Flush()
 }
 
-func runVerify(ctx context.Context, args []string, stdout, _ io.Writer) error {
+func runVerify(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("verify")
 	deep := fs.Bool("deep", false, "hash every file")
+	var format string
+	checkProgress := progressFlag(fs, &format)
 	dir, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -414,32 +437,68 @@ func runVerify(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	if dir == "" {
 		return usagef("verify needs a snapshot directory")
 	}
+	if err := checkProgress(); err != nil {
+		return err
+	}
 	m, err := manifest.Read(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		return err
 	}
 	for _, f := range m.Files {
-		name := filepath.Join(dir, filepath.FromSlash(f.Path))
-		info, err := os.Stat(name)
+		info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f.Path)))
 		if err != nil || info.Size() != f.Stored() {
 			return fmt.Errorf("%s: missing or wrong size", f.Path)
 		}
-		if *deep {
-			sum, err := fileSum(ctx, name, f)
-			if err != nil {
-				return fmt.Errorf("%s: %w", f.Path, err)
-			}
-			if sum != f.SHA256 {
-				return fmt.Errorf("%s: content differs", f.Path)
-			}
+	}
+	if *deep {
+		p := progress.New(stderr, format)
+		defer p.Close()
+		if err := hashFiles(ctx, dir, m, p); err != nil {
+			return err
 		}
 	}
 	fmt.Fprintf(stdout, "ok %s (%d files)\n", snapshot.Describe(m), len(m.Files))
 	return nil
 }
 
+// hashFiles compares every file of the snapshot in dir with its digest, four
+// at a time: one core hashes slower than a local disk reads.
+func hashFiles(ctx context.Context, dir string, m manifest.Manifest, p *progress.Log) error {
+	var done atomic.Int64
+	defer p.Track(func() progress.Status {
+		n := done.Load()
+		return progress.Status{Phase: "hash", Done: n, Total: m.Bytes(),
+			Text: fmt.Sprintf("checked %.1f of %.1f GiB", gib(n), gib(m.Bytes()))}
+	})()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, f := range m.Files {
+		sem <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			sum, err := fileSum(ctx, filepath.Join(dir, filepath.FromSlash(f.Path)), f)
+			switch {
+			case err != nil:
+				cancel(fmt.Errorf("%s: %w", f.Path, err))
+			case sum != f.SHA256:
+				cancel(fmt.Errorf("%s: content differs", f.Path))
+			}
+			done.Add(f.Size)
+		}()
+	}
+	wg.Wait()
+	return context.Cause(ctx)
+}
+
 func runCompress(ctx context.Context, args []string, stdout, _ io.Writer) error {
 	fs := newFlags("compress")
+	state := fs.String("state-dir", DefaultState, "state directory, which lists the copy among this host's snapshots")
 	dirs, err := positionals(fs, args)
 	if err != nil {
 		return err
@@ -452,6 +511,7 @@ func runCompress(ctx context.Context, args []string, stdout, _ io.Writer) error 
 	if err != nil {
 		return err
 	}
+	_ = recordSnapshot(*state, dirs[1]) // a state directory this user may not write to
 	fmt.Fprintf(stdout, "compressed %s into %s: %.2f GiB stored as %.2f GiB in %.1fs\n", dirs[0], dirs[1],
 		float64(m.Bytes())/(1<<30), float64(m.StoredBytes())/(1<<30), time.Since(start).Seconds())
 	return nil
@@ -500,15 +560,10 @@ func recordedSnapshots(state string) []string {
 	return out
 }
 
-func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
-	fs := newFlags("gc")
-	state := fs.String("state-dir", DefaultState, "state directory")
-	dry := fs.Bool("dry-run", false, "only report")
-	if err := flagsOnly(fs, args); err != nil {
-		return err
-	}
+// usedBlobs are the digests of the files of every recorded snapshot.
+func usedBlobs(state string) map[string]bool {
 	keep := map[string]bool{}
-	for _, dir := range recordedSnapshots(*state) {
+	for _, dir := range recordedSnapshots(state) {
 		m, err := manifest.Read(filepath.Join(dir, "manifest.json"))
 		if err != nil {
 			continue
@@ -517,7 +572,38 @@ func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			keep[f.SHA256] = true
 		}
 	}
+	return keep
+}
+
+// looseBlobs counts the store's blobs, those gc would remove and the bytes
+// that frees: a blob whose file has another name keeps its data there.
+func looseBlobs(s store.Store, keep map[string]bool) (all, loose int, bytes int64, err error) {
+	digests, err := s.List()
+	for _, d := range digests {
+		if keep[d] {
+			continue
+		}
+		loose++
+		info, err := os.Stat(filepath.Join(s.Blobs(), d))
+		if err != nil {
+			continue
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || st.Nlink == 1 {
+			bytes += info.Size()
+		}
+	}
+	return len(digests), loose, bytes, err
+}
+
+func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
+	fs := newFlags("gc")
+	state := fs.String("state-dir", DefaultState, "state directory")
+	dry := fs.Bool("dry-run", false, "only report")
+	if err := flagsOnly(fs, args); err != nil {
+		return err
+	}
 	s := store.Store{Root: *state}
+	keep := usedBlobs(*state)
 	// Pieces a pull left a week ago will not be resumed.
 	if stale, _ := filepath.Glob(filepath.Join(s.Blobs(), ".assemble-*")); !*dry {
 		for _, name := range stale {
@@ -526,13 +612,13 @@ func runGC(ctx context.Context, args []string, stdout, _ io.Writer) error {
 			}
 		}
 	}
-	all, err := s.List()
-	if err != nil {
-		return err
-	}
 	if *dry {
-		fmt.Fprintf(stdout, "%d blobs, %d referenced\n", len(all), len(keep))
-		return nil
+		all, loose, bytes, err := looseBlobs(s, keep)
+		if err == nil {
+			fmt.Fprintf(stdout, "%d blobs, %d referenced; %d to remove would free %.2f GiB\n", all, len(keep), loose,
+				gib(bytes))
+		}
+		return err
 	}
 	freed, err := s.GC(ctx, keep)
 	fmt.Fprintf(stdout, "freed %.2f GiB\n", float64(freed)/(1<<30))

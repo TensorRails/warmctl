@@ -49,7 +49,8 @@ type pciInfo struct {
 // memoryInfo is nvmlMemory_t: total, free, used.
 type memoryInfo struct {
 	total uint64
-	_     [2]uint64
+	_     uint64
+	used  uint64
 }
 
 // processInfo is nvmlProcessInfo_t (v2): pid, used memory, GPU and compute
@@ -77,6 +78,8 @@ var nvml struct {
 	name          func(uintptr, *byte, uint32) uint32
 	pci           func(uintptr, *pciInfo) uint32
 	memory        func(uintptr, *memoryInfo) uint32
+	utilization   func(uintptr, *[2]uint32) uint32 // nvmlUtilization_t: GPU, memory
+	power         func(uintptr, *uint32) uint32    // in milliwatts
 	processes     func(uintptr, *uint32, *processInfo) uint32
 	p2p           func(uintptr, uintptr, uint32, *uint32) uint32
 	ancestor      func(uintptr, uintptr, *uint32) uint32
@@ -98,7 +101,9 @@ func loadNVML() error {
 			{&nvml.driverVersion, "nvmlSystemGetDriverVersion"}, {&nvml.count, "nvmlDeviceGetCount_v2"},
 			{&nvml.handle, "nvmlDeviceGetHandleByIndex_v2"}, {&nvml.uuid, "nvmlDeviceGetUUID"},
 			{&nvml.name, "nvmlDeviceGetName"}, {&nvml.pci, "nvmlDeviceGetPciInfo_v3"},
-			{&nvml.memory, "nvmlDeviceGetMemoryInfo"}, {&nvml.processes, "nvmlDeviceGetComputeRunningProcesses_v3"},
+			{&nvml.memory, "nvmlDeviceGetMemoryInfo"},
+			{&nvml.utilization, "nvmlDeviceGetUtilizationRates"}, {&nvml.power, "nvmlDeviceGetPowerUsage"},
+			{&nvml.processes, "nvmlDeviceGetComputeRunningProcesses_v3"},
 			{&nvml.p2p, "nvmlDeviceGetP2PStatus"}, {&nvml.ancestor, "nvmlDeviceGetTopologyCommonAncestor"},
 		} {
 			sym, err := purego.Dlsym(lib, f.name)
@@ -172,6 +177,10 @@ func (s *nvmlSession) GPU(i int) (GPU, error) {
 		nvmlError(fmt.Sprintf("GPU %d name", i), nvml.name(d, &name[0], nameSize)),
 		nvmlError(fmt.Sprintf("GPU %d PCI info", i), nvml.pci(d, &pci)),
 		nvmlError(fmt.Sprintf("GPU %d memory", i), nvml.memory(d, &mem)))
+	// A MIG device reports neither: they stay zero.
+	var util [2]uint32
+	var power uint32
+	_, _ = nvml.utilization(d, &util), nvml.power(d, &power)
 	var fabric bool
 	if nvml.fabric != nil {
 		info := gpuFabricInfoV2{version: nvmlGPUFabricInfoV2}
@@ -181,7 +190,8 @@ func (s *nvmlSession) GPU(i int) (GPU, error) {
 		}
 	}
 	return GPU{UUID: cString(uuid), Name: cString(name), PCIBusID: cString(pci.busID[:]),
-		MemoryMiB: int64(mem.total >> 20), Fabric: fabric}, err
+		MemoryMiB: int64(mem.total >> 20), UsedMiB: int64(mem.used >> 20), Util: int(util[0]), Watts: int(power / 1000),
+		Fabric: fabric}, err
 }
 
 // Processes asks for the list with no room for it: NVML answers with the

@@ -23,6 +23,11 @@ type GPU struct {
 	PCIBusID  string `json:"pci_bus_id"`
 	MemoryMiB int64  `json:"memory_mib"`
 	Driver    string `json:"driver"`
+	// UsedMiB is the memory in use when it was read, Util the percentage of
+	// the last moment it computed, Watts what it drew; NVML only.
+	UsedMiB int64 `json:"used_mib,omitempty"`
+	Util    int   `json:"util,omitempty"`
+	Watts   int   `json:"watts,omitempty"`
 	// Fabric is true when NVML reports an active NVLink fabric on this GPU
 	// (NVML_GPU_FABRIC_STATE_COMPLETED with status OK, e.g. an HGX host
 	// running nvidia-fabricmanager).
@@ -117,20 +122,33 @@ func Processes(ctx context.Context) (map[string]int, error) {
 	return query(ctx, processes)
 }
 
+// BusyError is a host that has the GPUs asked for, but not free.
+type BusyError struct{ text string }
+
+func (e *BusyError) Error() string { return e.text }
+
 // Pick chooses n GPUs named name, in PCI order, that run no compute process
 // (procs, from Processes) and that no warmctl run leases in locks.
 func Pick(all []GPU, n int, name string, procs map[string]int, locks string) ([]GPU, error) {
 	sorted := append([]GPU(nil), all...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].PCIBusID < sorted[j].PCIBusID })
 	var out []GPU
+	named := 0
 	for _, g := range sorted {
+		if g.Name == name {
+			named++
+		}
 		if g.Name == name && procs[g.UUID] == 0 && !Leased(locks, g) {
 			if out = append(out, g); len(out) == n {
 				return out, nil
 			}
 		}
 	}
-	return nil, fmt.Errorf("needs %d free %s, this host has %s with %d of them free", n, name, Describe(all), len(out))
+	text := fmt.Sprintf("needs %d free %s, this host has %s with %d of them free", n, name, Describe(all), len(out))
+	if named >= n {
+		return nil, &BusyError{text}
+	}
+	return nil, errors.New(text)
 }
 
 // Describe summarizes GPUs by model: "8× NVIDIA H100 80GB HBM3".

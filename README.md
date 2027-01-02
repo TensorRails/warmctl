@@ -109,7 +109,8 @@ Multi-GPU engines keep NCCL and symmetric memory through NVIDIA cuInterpose.
 Details: [how a restore works](https://warmctl.io/docs/explanation/how-it-works/),
 [architecture](docs/architecture.md),
 [shared GPU memory](docs/interpose.md),
-[registries and caches](docs/distribution.md).
+[registries and caches](docs/distribution.md),
+[the web console](docs/ui.md), `warmctl ui`, and the page of one run, `up --web-ui`.
 
 ## Status and limits
 

@@ -1,0 +1,55 @@
+/* What the page of an up adds to the console's style. */
+main { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--s4); }
+.headline { margin-bottom: 0; }
+.headline h1 .time { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+.headline h1.busy::before { content: ""; background: none; border: 2.5px solid var(--fill-more); border-top-color: var(--lime); animation: turn 1s linear infinite; }
+:root[data-theme="light"] .headline h1.busy::before { border-top-color: var(--accent); }
+.headline h1.off::before { content: ""; background: none; border: 2.5px solid var(--fill-more); }
+.headline h1.now::before { animation: ready 1.6s ease-out; }
+.headline .cmd { display: inline-flex; max-width: 100%; height: auto; margin: 10px 0 0 -8px; padding: 3px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: var(--mono); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.headline .cmd:hover { color: var(--ink); background: var(--fill); }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes ready { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lime) 70%, transparent); transform: scale(.6); } 30% { transform: scale(1.12); } 45% { transform: none; } 100% { box-shadow: 0 0 0 34px transparent; } }
+nav a[aria-disabled] { opacity: .38; pointer-events: none; }
+#start { padding-top: 20px; gap: var(--s4); }
+#start .phase-bar { height: 12px; border-radius: 6px; }
+#start .phase-bar i.rest { background: none; }
+#start .log { max-height: 210px; }
+.read { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px var(--s4); color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+#chat { display: grid; grid-template-rows: 1fr auto; min-height: 340px; }
+#talk { display: grid; align-content: start; gap: 20px; max-height: 52vh; overflow: auto; padding: 22px 20px 8px; }
+#talk .me { justify-self: end; max-width: 78%; padding: 8px 14px; border-radius: 18px 18px 5px 18px; background: var(--fill-more); white-space: pre-wrap; overflow-wrap: anywhere; }
+#talk .it { display: grid; gap: 6px; max-width: 720px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+#talk .thought { color: var(--faint); font-size: 13px; }
+#talk .thought summary { cursor: pointer; }
+#talk .speed { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#talk .speed b { color: var(--accent); font-weight: 500; }
+button.stop::after { width: 8px; height: 8px; clip-path: none; }
+.composer { display: grid; gap: var(--s2); padding: 10px 20px 16px; }
+.composer .field { border: 1px solid var(--edge); background: var(--inset); transition: border-color .25s, box-shadow .25s; }
+.composer .field:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 26px -10px color-mix(in srgb, var(--lime) 60%, var(--violet)); }
+.composer .field input:focus-visible { outline: none; }
+.composer .more .inline { padding-top: var(--s2); gap: var(--s2) var(--s4); }
+.composer .more summary { justify-self: start; padding-left: 6px; font-size: 12.5px; }
+
+.opts { gap: var(--s2) var(--s4); }
+.opts label { display: inline-flex; align-items: center; gap: var(--s2); font-weight: 400; }
+.tiles.top { border-block: 1px solid var(--line); }
+.tiles.top strong { font-size: 26px; }
+.bench td:nth-child(2) { width: 46%; }
+.bench .measure { display: grid; grid-template-columns: minmax(60px,1fr) 62px; align-items: center; gap: var(--s3); }
+.bench .measure b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bench .track { height: 10px; border-radius: 0 4px 4px 0; overflow: hidden; }
+.bench .track i { display: block; height: 100%; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--c1); transition: width .5s cubic-bezier(.2,.7,.2,1); }
+.bench tr.on .track i { animation: pulse 1.4s ease-in-out infinite; }
+.bench tr.wait td { color: var(--faint); }
+.bench td { height: 46px; }
+.load { display: grid; grid-template-columns: 90px 40px; align-items: center; justify-content: end; gap: 10px; }
+@media (max-width: 960px) { #hostCharts .wide { grid-column: auto; } }
+@media (max-width: 640px) {
+  main > .headline h1 { align-items: flex-start; }
+  .headline h1::before { margin-top: 4px; }
+  .bar .primary { margin-left: auto; }
+  td:first-child, th:first-child { padding-left: 14px; }
+}

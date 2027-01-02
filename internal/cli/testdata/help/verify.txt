@@ -8,4 +8,7 @@ Usage:
 Flags:
   --deep
         hash every file
+  --progress string
+        progress format: auto (transfers drawn in place on a terminal, plain elsewhere),
+        plain (lines only) or jsonl (default auto)
 --- stderr

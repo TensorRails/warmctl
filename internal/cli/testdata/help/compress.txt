@@ -5,4 +5,9 @@ storage.
 
 Usage:
   warmctl compress SNAPSHOT_DIR NEW_DIR
+
+Flags:
+  --state-dir string
+        state directory, which lists the copy among this host's snapshots (default
+        /var/lib/warmctl)
 --- stderr

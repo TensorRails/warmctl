@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"net"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestAliases(t *testing.T) {
 		names []string
 		want  string
 	}{
-		{[]string{"build", "snapshot", "bake"}, "build needs a model directory or a profile"},
+		{[]string{"build", "snapshot", "bake"}, "build needs a model directory, hf://ORG/MODEL or a profile"},
 		{[]string{"up", "restore"}, "up needs a snapshot"},
 		{[]string{"down", "stop"}, "down needs an instance id"},
 	} {
@@ -150,7 +151,7 @@ func TestRefusedArguments(t *testing.T) {
 		"up " + dir + " --mode pod":         "want auto, host or in-place",
 		"up a b":                            `unexpected argument "b"`,
 		"up a --in-place --mode host":       "contradict",
-		"build":                             "a model directory or a profile",
+		"build":                             "a model directory, hf://ORG/MODEL or a profile",
 		"build a b":                         `unexpected argument "b"`,
 		"build a --profile b":               "give one",
 		"build qwen3-8b-h100-tp1":           "hf download Qwen/Qwen3-8B --revision b968826d9c46dd6066d109eabc6255188de91218 --local-dir /models/qwen3-8b",
@@ -234,5 +235,40 @@ func TestImagesEmpty(t *testing.T) {
 	code := Run(context.Background(), []string{"images", "--state-dir", t.TempDir()}, &stdout, &stderr, "test")
 	if code != 0 || stdout.Len() > 0 || !strings.Contains(stderr.String(), "warmctl catalog") {
 		t.Errorf("exit %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// The page of --web-ui is there before anything that can fail, and tells of
+// the failure; its address is checked like --listen's.
+func TestWebUI(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	up := func(web string) (string, string) {
+		var stdout, stderr bytes.Buffer
+		args := []string{"up", "--mode", "in-place", "--listen", "0.0.0.0:8000", "--run-dir", t.TempDir(), "--web-ui", web, t.TempDir()}
+		if code := Run(context.Background(), args, &stdout, &stderr, "test"); code != 1 {
+			t.Errorf("exit %d", code)
+		}
+		return stdout.String(), stderr.String()
+	}
+	if _, got := up(l.Addr().String()); !strings.Contains(got, "--web-ui "+l.Addr().String()+": the address is in use") {
+		t.Errorf("a taken address: %s", got)
+	}
+	log, rest := up("127.0.0.1:0")
+	if !strings.Contains(log, "web ui on http://127.0.0.1:") || strings.Contains(rest, "token") ||
+		!strings.Contains(rest, "port 8000 is the restored engine's") {
+		t.Errorf("on the loopback: %s%s", log, rest)
+	}
+	// The log never has the token.
+	log, rest = up(":0")
+	token := regexp.MustCompile(`(?m)^web ui: http://HOST:\d+/#token=(\w{26,})\ntoken:  (\w+)$`).FindStringSubmatch(rest)
+	if token == nil || token[1] != token[2] || !strings.Contains(log, "web ui on http://HOST:") || strings.Contains(log, token[1]) {
+		t.Errorf("on every address: %s%s", log, rest)
+	}
+	if _, again := up(":0"); token != nil && strings.Contains(again, token[1]) {
+		t.Error("the next up has the same token")
 	}
 }

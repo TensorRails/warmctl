@@ -31,6 +31,17 @@ func directVirtiofs(snapshot string, files []manifest.File) bool {
 	return f.Size > 0 && keepsPages(filepath.Join(snapshot, filepath.FromSlash(f.Path)))
 }
 
+// Mount is the kind and the source of the file system that holds path, "" when
+// unknown.
+func Mount(path string) (kind, source string) {
+	var st unix.Stat_t
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil || unix.Stat(path, &st) != nil {
+		return "", ""
+	}
+	return mountOf(string(mounts), unix.Major(uint64(st.Dev)), unix.Minor(uint64(st.Dev)))
+}
+
 // keepsPages is whether what one descriptor read of a file is in the page
 // cache for the next one: a share may cache nothing, or drop a file's pages
 // each time it is opened.

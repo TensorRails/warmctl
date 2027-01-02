@@ -356,3 +356,32 @@ func TestAssemblyLocked(t *testing.T) {
 	}
 	b.abort()
 }
+
+// A piece goes to disk in whole buffers although TLS hands over 16 KiB at a
+// time: small writes to one file crawl on a network file system.
+func TestCopyBufferedFillsItsBuffer(t *testing.T) {
+	want := bytes.Repeat([]byte("warmctl "), (9<<20)/8)
+	src := bytes.NewReader(want)
+	var got bytes.Buffer
+	var writes []int
+	n, err := copyBuffered(context.Background(),
+		writerFunc(func(p []byte) (int, error) {
+			writes = append(writes, len(p))
+			return got.Write(p)
+		}),
+		readerFunc(func(p []byte) (int, error) { return src.Read(p[:min(len(p), 16<<10)]) }))
+	if err != nil || n != int64(len(want)) || !bytes.Equal(got.Bytes(), want) {
+		t.Fatalf("copied %d of %d bytes: %v", n, len(want), err)
+	}
+	if fmt.Sprint(writes) != fmt.Sprint([]int{4 << 20, 4 << 20, 1 << 20}) {
+		t.Errorf("writes of %v bytes", writes)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }

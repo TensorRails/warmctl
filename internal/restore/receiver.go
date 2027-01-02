@@ -187,7 +187,15 @@ func (r *restore) readAhead(ctx context.Context) {
 	ctx, cancel := context.WithCancel(ctx)
 	r.prefetch = cancel
 	r.pf = &prefetchStats{start: time.Now()}
-	go Prefetch(ctx, r.snapshot, r.m, r.pf)
+	pf, total := r.pf, r.m.Bytes()
+	stop := r.p.Track(func() progress.Status {
+		n := pf.bytes.Load()
+		return progress.Status{Done: n, Total: total, Text: fmt.Sprintf("read %s of %s", gib(n), gib(total))}
+	})
+	go func() {
+		defer stop()
+		Prefetch(ctx, r.snapshot, r.m, pf)
+	}()
 }
 
 func (r *restore) launch(ctx context.Context) error {

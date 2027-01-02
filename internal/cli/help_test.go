@@ -20,6 +20,7 @@ var updateHelp = flag.Bool("update", false, "rewrite testdata/help from the curr
 var helpCommands = []string{
 	"", "build", "snapshot", "bake", "up", "restore", "ps", "down", "stop", "images", "ls", "catalog",
 	"push", "pull", "mirror", "verify", "compress", "gc", "doctor", "hardware", "profile", "agent",
+	"ui",
 }
 
 func TestHelpGolden(t *testing.T) {

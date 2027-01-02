@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- `warmctl ui` serves a web console of the host: serve snapshots and try them,
+  build a Hugging Face model with one button, pull, push, verify and clean up, with
+  charts of the engines and the GPUs. Its jobs and engines outlive it.
+  See [docs/ui.md](docs/ui.md).
+- `up --web-ui :8080` serves a page of that run: the start with its stages and
+  log, then a chat, a quick benchmark, charts and the host's checks. Outside the
+  loopback it asks for a token, which `up` prints to stderr.
+- `up` shows how much of the snapshot it has read, and waits up to 15 s for GPUs
+  that have not joined NVLink yet, as on a host that has just booted.
+- The web console shows an `up` of another terminal as starting until its engine
+  answers.
+- `build` and `pull` take `hf://ORG/MODEL[@REVISION]`. `HF_TOKEN` or the host's `hf`
+  login opens gated models.
+- `build --push DESTINATION` pushes the snapshot once it is built.
+- `pull` writes pieces in 4 MiB blocks, not the 16 KiB that TLS hands over. With its
+  state on a shared file system it crawled: many small writes to one file wait for
+  each other there.
+- `gc --dry-run` says how much it would free, `verify` shows its progress, and
+  `compress` lists its copy among the host's snapshots.
+
 ## v2.0.0-beta.28 — 2027-01-01
 
 - `up` from a local disk with a cold page cache is a third faster: Gemma 4
