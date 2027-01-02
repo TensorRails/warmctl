@@ -634,13 +634,16 @@ func (dl *downloader) linkDirect(src string, files []manifest.File) error {
 	return nil
 }
 
+// hardLink is os.Link; a test makes it fail as a share without hard links does.
+var hardLink = os.Link
+
 func linkReplace(src, dst string) error {
-	err := os.Link(src, dst)
+	err := hardLink(src, dst)
 	if errors.Is(err, os.ErrExist) {
 		if rmErr := os.Remove(dst); rmErr != nil {
 			return rmErr
 		}
-		err = os.Link(src, dst)
+		err = hardLink(src, dst)
 	}
 	return err
 }

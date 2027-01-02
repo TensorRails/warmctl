@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -213,5 +215,164 @@ func TestFetchBundleParallel(t *testing.T) {
 				t.Fatalf("%s %s mismatch: %v", name, f.Path, err)
 			}
 		}
+	}
+}
+
+// Some shares have no hard links (SMB, many FUSE file systems) or cap them per
+// file (EFS): a direct pull copies a snapshot's duplicate files there, also
+// over the copies an interrupted pull left.
+func TestPullDirectWithoutHardLinks(t *testing.T) {
+	defer func(l func(string, string) error, b time.Duration) { hardLink, chunkBackoff = l, b }(hardLink, chunkBackoff)
+	chunkBackoff = time.Millisecond
+	hardLink = func(src, dst string) error {
+		err := error(syscall.ENOTSUP)
+		if _, statErr := os.Lstat(dst); statErr == nil {
+			err = syscall.EEXIST
+		}
+		return &os.LinkError{Op: "link", Old: src, New: dst, Err: err}
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	snapshotFiles(t, src, map[string]testFile{
+		"criu/fdinfo-1.img":               {"dup", manifest.RoleCRIU},
+		"criu/fdinfo-2.img":               {"dup", manifest.RoleCRIU},
+		"criu/fdinfo-3.img":               {"dup", manifest.RoleCRIU},
+		"criu/pages-1.img":                {"0123456789abcdefghij-pages-data", manifest.RoleCRIU},
+		"criu/pages-2.img":                {"0123456789abcdefghij-pages-data", manifest.RoleCRIU},
+		"weights/rank-000/part-00000.bin": {"weights-bytes-of-thirty-chars", manifest.RoleWeights},
+	})
+	reg := &failOnceTarget{Store: memory.New()}
+	o := Options{PieceSize: 20, Concurrency: 4}
+	if _, err := Push(ctx, reg.Store, src, "v1", o); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(root, "share", "snap")
+	reg.failWeights.Store(true)
+	if _, err := Pull(ctx, reg, "v1", out, store.Store{}, o); err == nil {
+		t.Fatal("failing weights went unnoticed")
+	}
+	reg.failWeights.Store(false)
+	m, err := Pull(ctx, reg, "v1", out, store.Store{}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(t, out, m.Files)
+	for _, f := range m.Files {
+		if info, err := os.Stat(filepath.Join(out, f.Path)); err != nil || info.Mode().Perm() != 0o444 {
+			t.Fatalf("%s mode: %v %v", f.Path, info, err)
+		}
+	}
+}
+
+// An output that holds something else fails a pull before its download.
+func TestPullIntoOccupiedOutput(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	snapshotDir(t, src, "weights-of-the-snapshot")
+	reg := &failOnceTarget{Store: memory.New()}
+	o := Options{PieceSize: 8, Concurrency: 2}
+	if _, err := Push(ctx, reg.Store, src, "v1", o); err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]store.Store{
+		"store":  {Root: filepath.Join(root, "state")},
+		"direct": {},
+	} {
+		out := filepath.Join(root, "out-"+name)
+		stray := filepath.Join(out, "notes.txt")
+		if err := os.MkdirAll(out, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stray, []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		reg.fetches.Store(0)
+		if _, err := Pull(ctx, reg, "v1", out, s, o); err == nil {
+			t.Fatalf("%s: pulled over a directory in use", name)
+		}
+		if got := reg.fetches.Load(); got != 2 {
+			t.Errorf("%s: fetched %d descriptors, want 2 (manifest + config)", name, got)
+		}
+		if raw, err := os.ReadFile(stray); err != nil || string(raw) != "mine" {
+			t.Fatalf("%s: notes.txt: %q %v", name, raw, err)
+		}
+	}
+}
+
+// occupyTarget puts a file into output while the pull downloads, so that the
+// final rename fails.
+type occupyTarget struct {
+	failOnceTarget
+	once   sync.Once
+	output string
+}
+
+func (o *occupyTarget) Fetch(ctx context.Context, d ocispec.Descriptor) (io.ReadCloser, error) {
+	if weightsLayer(d) {
+		o.once.Do(func() {
+			_ = os.MkdirAll(o.output, 0o755)
+			_ = os.WriteFile(filepath.Join(o.output, "notes.txt"), []byte("mine"), 0o644)
+		})
+	}
+	return o.failOnceTarget.Fetch(ctx, d)
+}
+
+// A direct pull that downloaded everything but could not move it into place
+// does not download it again.
+func TestPullDirectResumesAfterFailedRename(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	src, out := filepath.Join(root, "src"), filepath.Join(root, "share", "snap")
+	snapshotDir(t, src, "weights-of-the-snapshot")
+	reg := &occupyTarget{failOnceTarget: failOnceTarget{Store: memory.New()}, output: out}
+	o := Options{PieceSize: 8, Concurrency: 2}
+	if _, err := Push(ctx, reg.Store, src, "v1", o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pull(ctx, reg, "v1", out, store.Store{}, o); err == nil {
+		t.Fatal("pulled over a directory in use")
+	}
+	if err := os.RemoveAll(out); err != nil {
+		t.Fatal(err)
+	}
+	reg.fetches.Store(0)
+	m, err := Pull(ctx, reg, "v1", out, store.Store{}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFiles(t, out, m.Files)
+	if got := reg.fetches.Load(); got != 2 {
+		t.Fatalf("fetched %d descriptors again, want 2 (manifest + config)", got)
+	}
+	if _, err := os.Stat(filepath.Join(out, directRefFile)); !os.IsNotExist(err) {
+		t.Fatalf("%s stayed in the snapshot: %v", directRefFile, err)
+	}
+}
+
+// A directory named like the staging one that no pull made is not touched.
+func TestPullDirectKeepsForeignDirectory(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	src, out := filepath.Join(root, "src"), filepath.Join(root, "snap")
+	snapshotDir(t, src, "weights-of-the-snapshot")
+	reg := memory.New()
+	o := Options{PieceSize: 8, Concurrency: 2}
+	if _, err := Push(ctx, reg, src, "v1", o); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(out+".pull", "notes.txt")
+	if err := os.MkdirAll(filepath.Dir(stray), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stray, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Pull(ctx, reg, "v1", out, store.Store{}, o); err == nil {
+		t.Error("pulled through a directory of someone else")
+	}
+	if raw, err := os.ReadFile(stray); err != nil || string(raw) != "mine" {
+		t.Fatalf("notes.txt: %q %v", raw, err)
 	}
 }
