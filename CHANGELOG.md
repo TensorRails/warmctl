@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v2.0.0-beta.30 — 2027-01-02
 
 - The benchmark of the web pages shows the right rate and progress while it runs for
   a model with speculative decoding. It took each chunk of an answer for one token,
