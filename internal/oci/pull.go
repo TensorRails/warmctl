@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -75,7 +76,7 @@ func prepareDirect(ctx context.Context, output, digestStr string, files []manife
 		resumed, onDisk, err = scanDirectResume(ctx, dir, files, workers, present, existing, partial)
 		return dir, present, existing, partial, resumed, onDisk, err
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := clearStaging(dir); err != nil {
 		return "", nil, nil, nil, 0, 0, err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -85,6 +86,30 @@ func prepareDirect(ctx context.Context, output, digestStr string, files []manife
 		return "", nil, nil, nil, 0, 0, err
 	}
 	return dir, present, existing, partial, 0, 0, nil
+}
+
+// clearStaging empties dir of what a pull of another snapshot left there. It
+// refuses a directory no pull made, and removes nothing from it.
+func clearStaging(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(dir, directRefFile)); err != nil {
+		return fmt.Errorf("oci: %s holds files that no pull left there: move them, or pull into another directory", dir)
+	}
+	for _, e := range entries {
+		if e.Name() == directRefFile {
+			continue // last, by the caller: it marks the directory as a pull's
+		}
+		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func scanDirectResume(ctx context.Context, dir string, files []manifest.File, workers int,

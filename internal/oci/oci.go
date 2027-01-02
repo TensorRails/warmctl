@@ -318,6 +318,10 @@ func Pull(ctx context.Context, target oras.Target, ref, output string, s store.S
 	if err := complete(dir, output, config); err != nil {
 		return m, err
 	}
+	if st.direct {
+		// Only now: a pull that could not move dir into place resumes from it.
+		os.Remove(filepath.Join(output, directRefFile))
+	}
 	pulled = true
 	o.logf("pulled %s into %s: %d files in %d blobs, %d downloaded, %.2f GiB", desc.Digest, output,
 		len(m.Files), len(distinct(am.Layers)), got.blobs, float64(got.bytes)/(1<<30))
@@ -625,7 +629,7 @@ func (dl *downloader) linkDirect(src string, files []manifest.File) error {
 			if err := mkdirCached(dl.dirs, filepath.Dir(dst)); err != nil {
 				return err
 			}
-			if err := linkReplace(src, dst); err != nil {
+			if err := linkReplace(dl.ctx, src, dst, f.SHA256); err != nil {
 				return err
 			}
 		}
@@ -637,15 +641,20 @@ func (dl *downloader) linkDirect(src string, files []manifest.File) error {
 // hardLink is os.Link; a test makes it fail as a share without hard links does.
 var hardLink = os.Link
 
-func linkReplace(src, dst string) error {
+// linkReplace makes dst a hard link to src, whose bytes hash to sha, or a
+// copy of it on a share that has no hard links or allows no more of them.
+func linkReplace(ctx context.Context, src, dst, sha string) error {
 	err := hardLink(src, dst)
-	if errors.Is(err, os.ErrExist) {
-		if rmErr := os.Remove(dst); rmErr != nil {
-			return rmErr
-		}
-		err = hardLink(src, dst)
+	if err == nil {
+		return nil
 	}
-	return err
+	if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return rmErr
+	}
+	if errors.Is(err, os.ErrExist) && hardLink(src, dst) == nil {
+		return nil
+	}
+	return store.CopyAs(ctx, src, sha, dst)
 }
 
 // has reports a blob this pull wrote or already has.
@@ -667,7 +676,6 @@ func (dl *downloader) commit(workers int) error {
 			return err
 		}
 		os.RemoveAll(filepath.Join(dl.dir, directPiecesDir))
-		os.Remove(filepath.Join(dl.dir, directRefFile))
 		return nil
 	}
 	if err := dl.s.Sync(dl.ctx); err != nil {

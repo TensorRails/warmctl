@@ -125,7 +125,13 @@ func (s Store) Link(ctx context.Context, digest, dst string) error {
 	if err == nil || errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	got, _, err := CopyFile(ctx, blob, dst)
+	return CopyAs(ctx, blob, digest, dst)
+}
+
+// CopyAs creates dst as a read-only copy of src, whose bytes must hash to
+// digest.
+func CopyAs(ctx context.Context, src, digest, dst string) error {
+	got, _, err := CopyFile(ctx, src, dst)
 	if err != nil {
 		return err
 	}

@@ -106,9 +106,12 @@ parallel. When `pull --output DIR` targets a different file system than the
 default state directory (such as a shared NFS or virtiofs mount) and
 `--state-dir` is not given, `pull` writes directly to `DIR`'s file system
 without routing blobs through `/var/lib/warmctl` or leaving a hidden blob store
-behind. An interrupted pull resumes: pieces and files already checked stay
-beside the store (or in `DIR.pull` for a direct pull) and are hashed again in
-parallel instead of downloaded.
+behind. It downloads everything, also what the default state directory already
+holds: give `--state-dir /var/lib/warmctl` to copy from there. Duplicate files
+are hard links, or copies on a share without hard links. An interrupted pull
+resumes: pieces and files already checked stay beside the store (or in
+`DIR.pull` for a direct pull) and are hashed again in parallel instead of
+downloaded.
 
 A registry that rejects a whole blob as too large (HTTP 413) gets 64 MiB OCI
 chunks from then on; `--chunk-size` asks for chunks up front. A chunk that

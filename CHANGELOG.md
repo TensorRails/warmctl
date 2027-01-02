@@ -7,7 +7,8 @@
     (without `--state-dir`) writes directly to `DIR`'s file system in a
     resumable `DIR.pull` staging directory, avoiding root-disk exhaustion,
     cross-device copies and leftover hidden blob stores, and cutting metadata
-    RPCs in half.
+    RPCs in half. Such a pull does not use blobs that `/var/lib/warmctl`
+    already holds; `--state-dir /var/lib/warmctl` still does.
   - Piece-assembled files on FUSE/virtiofs shares use `O_DIRECT` writes (when
     not streaming into `warmctl up`), and all pulls interleave pieces
     proportionally across files so large CRIU files bypass exclusive buffered
@@ -27,6 +28,9 @@
     `gemma4-26b-a4b` (56.0 GiB) dropped from `65.7 s` (915 MB/s) in beta.30 to
     `17.2 s` (3,488 MB/s, `0.2 s` sync), and `glm53-flash` (376.3 GiB, 6,989
     files) pulled in `87.8 s` (4,600 MB/s end to end, `1.4 s` sync).
+
+- `pull --output DIR` fails before the download, not after it, when `DIR` is in
+  use.
 
 ## v2.0.0-beta.30 — 2027-01-02
 
