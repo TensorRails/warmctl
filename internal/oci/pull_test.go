@@ -102,7 +102,7 @@ type failOnceTarget struct {
 }
 
 func (f *failOnceTarget) Fetch(ctx context.Context, d ocispec.Descriptor) (io.ReadCloser, error) {
-	if f.failWeights.Load() && weightsLayer(d) {
+	if f.failWeights.Load() && weightsLayer(d) && d.Annotations[AnnotationPieceOffset] != "0" {
 		return nil, errors.New("connection reset")
 	}
 	f.fetches.Add(1)
@@ -137,7 +137,13 @@ func TestPullDirectResume(t *testing.T) {
 	if _, err := os.Stat(out + ".pull"); err != nil {
 		t.Fatalf("staging dir removed after failed direct pull: %v", err)
 	}
-	// Resume v1: CRIU files & pieces are already on disk, so only weights download.
+	// Completed piece files drop their journal; only the partial weights file keeps one.
+	journals, err := os.ReadDir(filepath.Join(out+".pull", directPiecesDir))
+	if err != nil || len(journals) != 1 {
+		t.Fatalf("expected 1 partial piece journal, got %d (%v)", len(journals), err)
+	}
+	// Resume v1: CRIU files, completed CRIU pieces, and piece 0 of weights are on disk;
+	// only the 3 remaining weight pieces (+ 2 resolve fetches) download.
 	reg.failWeights.Store(false)
 	reg.fetches.Store(0)
 	var logs []string
@@ -147,6 +153,9 @@ func TestPullDirectResume(t *testing.T) {
 		t.Fatalf("resume failed: %v", err)
 	}
 	checkFiles(t, out, m.Files)
+	if got := reg.fetches.Load(); got != 5 {
+		t.Fatalf("resume fetched %d descriptors, want 5 (manifest + config + 3 remaining pieces)", got)
+	}
 	if !strings.Contains(strings.Join(logs, "\n"), "resuming:") {
 		t.Fatalf("expected resume log, got %v", logs)
 	}

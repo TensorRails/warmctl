@@ -96,55 +96,68 @@ func scanDirectResume(ctx context.Context, dir string, files []manifest.File, wo
 			}
 		}
 	}
-	unique := uniqueFiles(files)
+	groups := fileGroups(files)
 	var mu sync.Mutex
-	err = parallel(ctx, len(unique), workers, func(i int) error {
-		return checkResumedFile(ctx, dir, unique[i], partial, present, existing, &resumed, &onDisk, &mu)
+	err = parallel(ctx, len(groups), workers, func(i int) error {
+		return checkResumedGroup(ctx, dir, groups[i], partial, present, existing, &resumed, &onDisk, &mu)
 	})
 	return resumed, onDisk, err
 }
 
-func uniqueFiles(files []manifest.File) []manifest.File {
-	var out []manifest.File
-	seen := map[string]bool{}
+func fileGroups(files []manifest.File) [][]manifest.File {
+	var out [][]manifest.File
+	at := map[string]int{}
 	for _, f := range files {
-		if !seen[f.SHA256] {
-			seen[f.SHA256] = true
-			out = append(out, f)
+		if i, ok := at[f.SHA256]; ok {
+			out[i] = append(out[i], f)
+			continue
 		}
+		at[f.SHA256] = len(out)
+		out = append(out, []manifest.File{f})
 	}
 	return out
 }
 
-func checkResumedFile(ctx context.Context, dir string, f manifest.File, partial, present map[string]bool,
+func checkResumedGroup(ctx context.Context, dir string, group []manifest.File, partial, present map[string]bool,
 	existing map[string]string, resumed, onDisk *int64, mu *sync.Mutex) error {
+	for _, f := range group {
+		done, err := checkResumedFile(ctx, dir, f, partial, present, existing, resumed, onDisk, mu)
+		if err != nil || done {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkResumedFile(ctx context.Context, dir string, f manifest.File, partial, present map[string]bool,
+	existing map[string]string, resumed, onDisk *int64, mu *sync.Mutex) (bool, error) {
 	dst, err := under(dir, f.Path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	info, err := os.Stat(dst)
 	if errors.Is(err, fs.ErrNotExist) || err != nil || !info.Mode().IsRegular() {
-		return nil
+		return false, nil
 	}
 	if partial[f.SHA256] {
 		mu.Lock()
 		*onDisk += min(info.Size(), f.Size)
 		mu.Unlock()
-		return nil
+		return true, nil
 	}
 	if info.Size() != f.Size {
-		return nil
+		return false, nil
 	}
 	got, _, err := store.HashFile(ctx, dst)
 	if err != nil || got != f.SHA256 {
-		return nil
+		return false, nil
 	}
 	mu.Lock()
 	present[f.SHA256] = true
 	existing[f.SHA256] = dst
 	*resumed += f.Size
 	mu.Unlock()
-	return nil
+	return true, nil
 }
 
 // interleave spreads piece jobs across up to width files per wave in

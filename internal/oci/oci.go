@@ -355,6 +355,9 @@ func pullDir(ctx context.Context, output, digestStr string, files []manifest.Fil
 			return "", err
 		}
 		if err := roomFor(parent, parent, files, p, onDisk); err != nil {
+			if res == 0 && onDisk == 0 {
+				os.RemoveAll(dir)
+			}
 			return "", err
 		}
 		st.present, st.existing, st.partial, st.resumed = p, ex, part, res
@@ -654,6 +657,9 @@ func (dl *downloader) has(sha string) bool {
 // and links any files that waited for the store.
 func (dl *downloader) commit(workers int) error {
 	if dl.direct {
+		for sha, fs := range dl.waiting {
+			return fmt.Errorf("oci: %s (%s) was never stored", fs[0].Path, sha)
+		}
 		if err := store.SyncDir(dl.ctx, dl.dir); err != nil {
 			return err
 		}
@@ -877,6 +883,7 @@ func (dl *downloader) pieceJobs(a *assembly, layers []ocispec.Descriptor) ([]fun
 			return err
 		}
 		if dl.direct {
+			os.Remove(a.journalPath)
 			dl.mu.Lock()
 			dl.written[f.SHA256] = a.path
 			files := dl.waiting[f.SHA256]
@@ -962,7 +969,6 @@ func resolve(ctx context.Context, target oras.ReadOnlyTarget, ref string) (ocisp
 	return desc, am, m, config, err
 }
 
-// fetch streams a blob into the store.
 // fetch hands a whole-file blob to write.
 func fetch(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor,
 	write func(sha string, r io.Reader, size int64) error) error {

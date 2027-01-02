@@ -346,10 +346,8 @@ func writeChecked(ctx context.Context, create func() (*os.File, error),
 		}
 	}
 	if err == nil {
-		err = f.Chmod(0o444)
-	}
-	if err == nil {
 		flushFile(f)
+		err = f.Chmod(0o444)
 	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr

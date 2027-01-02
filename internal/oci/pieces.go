@@ -681,8 +681,8 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 	return err
 }
 
-// markComplete seals the file read-only once its last piece has landed,
-// closes the journal and O_DIRECT descriptor, and starts flushing its pages.
+// markComplete flushes the file, seals it read-only once its last piece has
+// landed, and closes the journal and O_DIRECT descriptor.
 func (a *assembly) markComplete(closeData, syncNow bool) error {
 	if a.dio != nil {
 		a.dio.Close()
@@ -695,15 +695,15 @@ func (a *assembly) markComplete(closeData, syncNow bool) error {
 	if a.tmp == nil {
 		return nil
 	}
-	if err := a.tmp.Chmod(0o444); err != nil {
-		return err
-	}
 	if syncNow {
 		if err := a.tmp.Sync(); err != nil {
 			return err
 		}
 	} else {
 		flushRange(a.tmp, 0, 0)
+	}
+	if err := a.tmp.Chmod(0o444); err != nil {
+		return err
 	}
 	if closeData {
 		err := a.tmp.Close()
