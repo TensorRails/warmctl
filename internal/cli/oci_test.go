@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
+	"github.com/TensorRails/warmctl/v2/internal/oci"
 )
 
 func TestParseSize(t *testing.T) {
@@ -58,4 +59,36 @@ func TestUpReferenceDMTCPTools(t *testing.T) {
 		!strings.Contains(stderr.String(), filepath.Join(tools, "dmtcp_launch")) {
 		t.Fatalf("exit %d, %q", code, stderr.String())
 	}
+}
+
+func TestSameFSAndDirectPull(t *testing.T) {
+	base := t.TempDir()
+	if !sameFS(filepath.Join(base, "nonexistent", "out"), filepath.Join(base, "state")) {
+		t.Fatal("paths in the same TempDir reported different file systems")
+	}
+	src := filepath.Join(base, "src")
+	smallSnapshot(t, src, "launch")
+	ref := "dir:" + filepath.Join(base, "layout") + ":v1"
+	if code, _, stderr := cli("push", src, ref, "--progress", "plain"); code != 0 {
+		t.Fatalf("push: %d %s", code, stderr)
+	}
+	target, tag, err := openSource(context.Background(), ref, ociOptionsForTest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, out := filepath.Join(base, "state"), filepath.Join(base, "out")
+	got, pulled, err := pullFrom(context.Background(), target, tag, out, state, true, ociOptionsForTest())
+	if err != nil || !pulled || got != out {
+		t.Fatalf("direct pullFrom: %q %t %v", got, pulled, err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "blobs")); !os.IsNotExist(err) {
+		t.Fatalf("direct pull created blobs in state: %v", err)
+	}
+}
+
+func ociOptionsForTest() oci.Options {
+	return oci.Options{Log: func(string, ...any) {}}
 }

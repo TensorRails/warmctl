@@ -23,7 +23,7 @@ Flags:
 
 Other flags:
   --concurrency int
-        blobs transferred at once (0: 64)
+        blobs transferred at once (0: 128 on pull, 64 on push)
   --dmtcp-dir string
         directory of DMTCP's programs, for the dmtcp backend (default
         /opt/warmctl/dmtcp/bin)

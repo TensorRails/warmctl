@@ -358,7 +358,7 @@ func pullForUp(ctx context.Context, ref string, o *restore.Options, state string
 		}
 		return err
 	}
-	return pullSnapshot(ctx, ref, "", state, po, po.Check, cfg)
+	return pullSnapshot(ctx, ref, "", state, false, po, po.Check, cfg)
 }
 
 // repoName is the last path element of an oci:// reference's repository:

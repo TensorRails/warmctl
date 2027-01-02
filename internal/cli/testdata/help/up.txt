@@ -38,7 +38,7 @@ Other flags:
   --canary string
         override the canary policy: bitwise, tolerance, warn or off
   --concurrency int
-        blobs transferred at once (0: 64)
+        blobs transferred at once (0: 128 on pull, 64 on push)
   --criu string
         host CRIU binary to use instead of the image's
   --cuda-backend string

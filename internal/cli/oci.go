@@ -33,7 +33,7 @@ type ociFlags struct {
 
 func (f *ociFlags) register(fs *flag.FlagSet) {
 	fs.BoolVar(&f.plainHTTP, "plain-http", false, "talk to the registry over plain HTTP")
-	fs.IntVar(&f.concurrency, "concurrency", 0, "blobs transferred at once (0: 64)")
+	fs.IntVar(&f.concurrency, "concurrency", 0, "blobs transferred at once (0: 128 on pull, 64 on push)")
 }
 
 func (f *ociFlags) options(p *progress.Log) oci.Options {
@@ -193,11 +193,22 @@ func runPull(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	p := progress.New(stderr, format)
 	defer p.Close()
 	po := f.options(p)
-	dir, err := pullSnapshot(ctx, reference(pos[0], cfg), *output, *state, po, fits, cfg)
+	direct := *output != "" && !flagVisited(fs, "state-dir") && !sameFS(filepath.Dir(*output), *state)
+	dir, err := pullSnapshot(ctx, reference(pos[0], cfg), *output, *state, direct, po, fits, cfg)
 	if err == nil {
 		fmt.Fprintln(stdout, dir)
 	}
 	return err
+}
+
+func flagVisited(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(fl *flag.Flag) {
+		if fl.Name == name {
+			found = true
+		}
+	})
+	return found
 }
 
 // hostFits returns the check of an index's entries on this host: a snapshot on
@@ -225,7 +236,7 @@ func hostFits(ctx context.Context, mode, sock string, tools dmtcp.Tools) (func(m
 // repository's index, of which choose picks the entry. It tries the
 // sources of ref in order, and a snapshot that came from a registry is
 // copied into the cache directory.
-func pullSnapshot(ctx context.Context, ref, output, state string, o oci.Options,
+func pullSnapshot(ctx context.Context, ref, output, state string, direct bool, o oci.Options,
 	choose func(manifest.Manifest) error, cfg config.Config) (string, error) {
 	var tried []string
 	for i, src := range sources(ref, cfg) {
@@ -242,7 +253,7 @@ func pullSnapshot(ctx context.Context, ref, output, state string, o oci.Options,
 		if src != ref {
 			o.Log("pulling from %s", src)
 		}
-		dir, pulled, err := pullFrom(ctx, target, tag, output, state, o)
+		dir, pulled, err := pullFrom(ctx, target, tag, output, state, direct, o)
 		fromCache := i == 0 && strings.HasPrefix(src, oci.DirScheme)
 		if err == nil && pulled && cfg.Cache != "" && !fromCache {
 			cacheSnapshot(ctx, ref, dir, cfg, o)
@@ -273,8 +284,9 @@ func openSource(ctx context.Context, src string, o oci.Options) (oras.Target, st
 }
 
 // pullFrom pulls the snapshot tag from target, unless an earlier pull left
-// it in output.
-func pullFrom(ctx context.Context, target oras.Target, tag, output, state string, o oci.Options) (
+// it in output. When direct is true, blobs write straight to output's file
+// system without going through the state directory's blob store.
+func pullFrom(ctx context.Context, target oras.Target, tag, output, state string, direct bool, o oci.Options) (
 	string, bool, error) {
 	if output == "" {
 		desc, err := target.Resolve(ctx, tag)
@@ -288,8 +300,17 @@ func pullFrom(ctx context.Context, target oras.Target, tag, output, state string
 		}
 	}
 	output, _ = filepath.Abs(output)
-	if _, err := oci.Pull(ctx, target, tag, output, store.Store{Root: state}, o); err != nil {
+	s := store.Store{Root: state}
+	if direct {
+		o.Log("pulling directly into %s (different file system from %s)", output, state)
+		s = store.Store{}
+	}
+	if _, err := oci.Pull(ctx, target, tag, output, s, o); err != nil {
 		return "", false, err
+	}
+	if direct {
+		_ = recordSnapshot(state, output) // state may not be writable by this user
+		return output, true, nil
 	}
 	return output, true, recordSnapshot(state, output)
 }

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sync"
 )
 
 // Store is a blob directory.
@@ -226,16 +227,22 @@ func CopyFile(ctx context.Context, src, dst string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// copyBuffers holds the 4 MiB buffers for blob writes and copies: filling
+// each buffer before writing keeps network filesystems from stalling on 16 KiB
+// TLS reads, and pooling avoids heap churn across thousands of small files.
+var copyBuffers = sync.Pool{New: func() any { b := make([]byte, 4<<20); return &b }}
+
 func copyChecked(ctx context.Context, w io.Writer, r io.Reader) (int64, error) {
-	buf := make([]byte, 4<<20)
+	buf := copyBuffers.Get().(*[]byte)
+	defer copyBuffers.Put(buf)
 	var total int64
 	for {
-		if err := ctx.Err(); err != nil {
+		n, err := fill(ctx, r, *buf)
+		if err != nil && !errors.Is(err, io.EOF) {
 			return total, err
 		}
-		n, err := r.Read(buf)
 		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+			if _, werr := w.Write((*buf)[:n]); werr != nil {
 				return total, werr
 			}
 			total += int64(n)
@@ -243,10 +250,23 @@ func copyChecked(ctx context.Context, w io.Writer, r io.Reader) (int64, error) {
 		if errors.Is(err, io.EOF) {
 			return total, nil
 		}
+	}
+}
+
+// fill reads until p is full or r fails, with io.EOF at the end of r.
+func fill(ctx context.Context, r io.Reader, p []byte) (int, error) {
+	n := 0
+	for n < len(p) {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		k, err := r.Read(p[n:])
+		n += k
 		if err != nil {
-			return total, err
+			return n, err
 		}
 	}
+	return n, nil
 }
 
 // Ingest streams r into the store as digest, checking the bytes hash to it
@@ -275,43 +295,112 @@ func (s Store) Write(ctx context.Context, r io.Reader, digest string, size int64
 	if _, err := s.BlobPath(digest); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(s.Blobs(), 0o700); err != nil {
-		return "", err
+	create := func() (*os.File, error) {
+		f, err := os.CreateTemp(s.Blobs(), ".ingest-*")
+		if errors.Is(err, fs.ErrNotExist) {
+			if mkErr := os.MkdirAll(s.Blobs(), 0o700); mkErr != nil {
+				return nil, mkErr
+			}
+			f, err = os.CreateTemp(s.Blobs(), ".ingest-*")
+		}
+		return f, err
 	}
-	tmp, err := os.CreateTemp(s.Blobs(), ".ingest-*")
+	return writeChecked(ctx, create, r, digest, size)
+}
+
+// WriteFile streams r directly into dst (read-only once complete), checking
+// that its bytes hash to digest and number size. Any existing dst is replaced
+// without truncating a shared inode.
+func WriteFile(ctx context.Context, dst string, r io.Reader, digest string, size int64) error {
+	if !digestPattern.MatchString(digest) {
+		return fmt.Errorf("store: invalid digest %q", digest)
+	}
+	create := func() (*os.File, error) {
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			if rmErr := os.Remove(dst); rmErr != nil {
+				return nil, rmErr
+			}
+			f, err = os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		}
+		return f, err
+	}
+	_, err := writeChecked(ctx, create, r, digest, size)
+	return err
+}
+
+func writeChecked(ctx context.Context, create func() (*os.File, error),
+	r io.Reader, digest string, size int64) (string, error) {
+	if size >= 0 && size < 4<<20 {
+		return writeSmall(ctx, create, r, digest, size)
+	}
+	f, err := create()
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	n, err := copyChecked(ctx, io.MultiWriter(tmp, h), r)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
+	n, err := copyChecked(ctx, io.MultiWriter(f, h), r)
 	if err == nil {
 		if got := hex.EncodeToString(h.Sum(nil)); got != digest || n != size {
 			err = fmt.Errorf("store: blob %s arrived as %s (%d of %d bytes)", digest, got, n, size)
 		}
 	}
 	if err == nil {
-		err = os.Chmod(tmp.Name(), 0o444)
+		err = f.Chmod(0o444)
+	}
+	if err == nil {
+		flushFile(f)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
 	if err != nil {
-		os.Remove(tmp.Name())
+		os.Remove(f.Name())
 		return "", err
 	}
-	return tmp.Name(), nil
+	return f.Name(), nil
 }
 
-// Claim makes name, which Write returned and which is on disk now (synced,
-// or written before Sync), the read-only blob of digest. Its name goes;
-// hard links to it stay.
+// writeSmall verifies a file smaller than one buffer in memory and writes it
+// in a single syscall, keeping metadata and write RPCs to a minimum on a share.
+func writeSmall(ctx context.Context, create func() (*os.File, error),
+	r io.Reader, digest string, size int64) (string, error) {
+	buf := copyBuffers.Get().(*[]byte)
+	defer copyBuffers.Put(buf)
+	n, err := fill(ctx, r, (*buf)[:size+1])
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	sum := sha256.Sum256((*buf)[:n])
+	if got := hex.EncodeToString(sum[:]); got != digest || int64(n) != size || !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("store: blob %s arrived as %s (%d of %d bytes)", digest, got, n, size)
+	}
+	f, err := create()
+	if err != nil {
+		return "", err
+	}
+	if n > 0 {
+		_, err = f.Write((*buf)[:n])
+	}
+	if err == nil {
+		err = f.Chmod(0o444)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+// Claim makes name, which Write returned read-only and which is on disk now
+// (synced, or written before Sync), the blob of digest. Its name goes; hard
+// links to it stay.
 func (s Store) Claim(name, digest string) error {
 	blob, err := s.BlobPath(digest)
 	if err != nil {
-		return err
-	}
-	if err := os.Chmod(name, 0o444); err != nil {
-		os.Remove(name)
 		return err
 	}
 	return claim(name, blob)
@@ -319,16 +408,20 @@ func (s Store) Claim(name, digest string) error {
 
 // Sync writes everything on the store's filesystem to disk, the files
 // Write left among it. It returns as soon as ctx ends.
+func (s Store) Sync(ctx context.Context) error { return SyncDir(ctx, s.Blobs()) }
+
+// SyncDir writes everything on dir's filesystem to disk, returning as soon as
+// ctx ends.
 //
 // syncfs(2) cannot be interrupted and may take minutes: a process with a
 // thread in it does not exit, not even killed. So sync(1) makes the call
 // where the host has it, and is left behind when ctx ends.
-func (s Store) Sync(ctx context.Context) error {
+func SyncDir(ctx context.Context, dir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if tool, err := exec.LookPath("sync"); err == nil && runtime.GOOS == "linux" {
-		cmd := exec.Command(tool, "-f", s.Blobs())
+		cmd := exec.Command(tool, "-f", dir)
 		if cmd.Start() == nil {
 			done := make(chan error, 1)
 			go func() { done <- cmd.Wait() }()
@@ -343,7 +436,7 @@ func (s Store) Sync(ctx context.Context) error {
 			}
 		}
 	}
-	return syncFS(s.Blobs())
+	return syncFS(dir)
 }
 
 func syncFile(name string) error {
