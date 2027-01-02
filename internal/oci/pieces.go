@@ -2,6 +2,7 @@ package oci
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -174,9 +176,21 @@ func hashLayer(ctx context.Context, open func() (io.ReadCloser, error), size int
 	return digest.NewDigestFromBytes(digest.SHA256, h.Sum(nil)), err
 }
 
-// buffers are the copy buffers of every transfer: 4 MiB writes keep syscalls
-// and hashing calls few at multi-GB/s rates without churning the heap.
-var buffers = sync.Pool{New: func() any { b := make([]byte, 4<<20); return &b }}
+const directAlign = 4096
+
+// buffers are page-aligned 4 MiB copy buffers: 4 MiB writes keep syscalls and
+// hashing calls few without churning the heap, and 4 KiB alignment lets
+// O_DIRECT write straight from the pool on network shares.
+var buffers = sync.Pool{New: func() any {
+	raw := make([]byte, (4<<20)+directAlign)
+	rem := int(uintptr(unsafe.Pointer(&raw[0])) & (directAlign - 1))
+	off := 0
+	if rem != 0 {
+		off = directAlign - rem
+	}
+	b := raw[off : off+(4<<20)]
+	return &b
+}}
 
 // copyBuffered fills its buffer before it writes: TLS hands over 16 KiB at a
 // time, and on a network file system writes that small to one file wait for
@@ -187,6 +201,9 @@ func copyBuffered(ctx context.Context, w io.Writer, r io.Reader) (int64, error) 
 	var total int64
 	for {
 		n, err := fill(ctx, r, *buf)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return total, err
+		}
 		if n > 0 {
 			if _, werr := w.Write((*buf)[:n]); werr != nil {
 				return total, werr
@@ -195,9 +212,6 @@ func copyBuffered(ctx context.Context, w io.Writer, r io.Reader) (int64, error) 
 		}
 		if errors.Is(err, io.EOF) {
 			return total, nil
-		}
-		if err != nil {
-			return total, err
 		}
 	}
 }
@@ -396,7 +410,9 @@ func planPieces(f manifest.File, layers []ocispec.Descriptor, i int) (fileLayers
 }
 
 // fetchBundle splits a bundle into its files and stores those in want, each
-// checked against its SHA-256 in manifest.json; the others are skipped.
+// checked against its SHA-256 in manifest.json; the others are skipped. Small
+// files are written concurrently so bundles of thousands of CRIU files do not
+// serialize on one writer over a network file system.
 func fetchBundle(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor, files []manifest.File,
 	want map[string]bool, has func(sha string) bool, write func(sha string, r io.Reader, size int64) error) error {
 	rc, err := target.Fetch(ctx, d)
@@ -406,20 +422,15 @@ func fetchBundle(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Desc
 	defer rc.Close()
 	r := bufio.NewReaderSize(rc, 1<<20)
 	stored := map[string]bool{}
+	pool := newBundlePool(min(max(len(files), 1), 32))
 	for _, f := range files {
-		part := io.LimitReader(r, f.Size)
-		// Read past a file stored already: by an earlier attempt of this
-		// bundle, or as a second copy within it.
-		if want[f.SHA256] && !stored[f.SHA256] && !has(f.SHA256) {
-			stored[f.SHA256] = true
-			if err := write(f.SHA256, part, f.Size); err != nil {
-				return err
-			}
-			continue
+		if err := extractBundled(ctx, r, d, f, want, stored, has, write, pool); err != nil {
+			_ = pool.wait()
+			return err
 		}
-		if n, err := io.Copy(io.Discard, part); err != nil || n != f.Size {
-			return fmt.Errorf("oci: bundle %s ends inside %s: %v", d.Digest, f.Path, err)
-		}
+	}
+	if err := pool.wait(); err != nil {
+		return err
 	}
 	if n, _ := r.Read(make([]byte, 1)); n != 0 {
 		return fmt.Errorf("oci: bundle %s is longer than its %d files", d.Digest, len(files))
@@ -427,53 +438,148 @@ func fetchBundle(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Desc
 	return nil
 }
 
-// assembly is a file being written from its pieces next to the store's
-// blobs, so that it becomes a blob by a link. It outlives a failed pull:
-// .assemble-<sha256> keeps the bytes and .assemble-<sha256>.pieces lists the
-// pieces written and checked, so that the next pull fetches only the rest.
+func extractBundled(ctx context.Context, r io.Reader, d ocispec.Descriptor, f manifest.File,
+	want, stored map[string]bool, has func(string) bool,
+	write func(string, io.Reader, int64) error, pool *bundlePool) error {
+	part := io.LimitReader(r, f.Size)
+	// Read past a file stored already: by an earlier attempt of this bundle,
+	// or as a second copy within it.
+	if !want[f.SHA256] || stored[f.SHA256] || has(f.SHA256) {
+		if n, err := io.Copy(io.Discard, part); err != nil || n != f.Size {
+			return fmt.Errorf("oci: bundle %s ends inside %s: %v", d.Digest, f.Path, err)
+		}
+		return nil
+	}
+	stored[f.SHA256] = true
+	if f.Size > 1<<20 {
+		return write(f.SHA256, part, f.Size)
+	}
+	buf := make([]byte, f.Size)
+	if _, err := io.ReadFull(part, buf); err != nil {
+		return fmt.Errorf("oci: bundle %s ends inside %s: %v", d.Digest, f.Path, err)
+	}
+	return pool.submit(ctx, func() error { return write(f.SHA256, bytes.NewReader(buf), f.Size) })
+}
+
+type bundlePool struct {
+	sem chan struct{}
+	wg  sync.WaitGroup
+	mu  sync.Mutex
+	err error
+}
+
+func newBundlePool(limit int) *bundlePool { return &bundlePool{sem: make(chan struct{}, limit)} }
+
+func (p *bundlePool) submit(ctx context.Context, fn func() error) error {
+	select {
+	case p.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		defer func() { <-p.sem }()
+		if err := fn(); err != nil {
+			p.mu.Lock()
+			if p.err == nil {
+				p.err = err
+			}
+			p.mu.Unlock()
+		}
+	}()
+	return nil
+}
+
+func (p *bundlePool) wait() error {
+	p.wg.Wait()
+	return p.err
+}
+
+// assembly is a file being written from its pieces, either next to the store's
+// blobs (.assemble-<sha256>) or directly in a staging output directory. It
+// outlives a failed pull: its bytes and .pieces journal let the next pull
+// fetch only the remaining pieces.
 type assembly struct {
-	file    manifest.File
-	tmp     *os.File
-	journal *os.File
-	mu      sync.Mutex
-	done    map[int64]bool // offsets an earlier pull left in tmp
-	left    atomic.Int64   // pieces still to write, and one while they are scheduled
+	file        manifest.File
+	path        string
+	journalPath string
+	lock        bool
+	directIO    bool
+	dirs        *dirCache
+	openOnce    sync.Once
+	openErr     error
+	tmp         *os.File
+	dio         *os.File // O_DIRECT descriptor for aligned writes on network shares
+	journal     *os.File
+	mu          sync.Mutex
+	done        map[int64]bool // offsets an earlier pull left in tmp
+	left        atomic.Int64   // pieces still to write, and one while they are scheduled
 }
 
 func newAssembly(ctx context.Context, s store.Store, f manifest.File, pieces []ocispec.Descriptor) (*assembly, error) {
-	if err := os.MkdirAll(s.Blobs(), 0o700); err != nil {
-		return nil, err
-	}
 	name := filepath.Join(s.Blobs(), ".assemble-"+f.SHA256)
-	// A pull that failed after the file was whole left it read-only.
-	_ = os.Chmod(name, 0o600)
-	tmp, err := os.OpenFile(name, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
+	a := newLazyAssembly(name, name+".pieces", true, false, nil, f)
+	if err := a.ensureOpen(); err != nil {
 		return nil, err
 	}
-	// Two pulls on one host may want the same file; one assembles it.
-	if err := lockFile(tmp); err != nil {
-		tmp.Close()
-		return nil, fmt.Errorf("oci: another pull is assembling %s: %w", f.Path, err)
-	}
-	if err := preallocate(tmp, f.Size); err != nil {
-		tmp.Close()
-		return nil, err
-	}
-	a := &assembly{file: f, tmp: tmp, done: map[int64]bool{}}
-	a.resume(ctx, pieces)
-	if a.journal, err = os.OpenFile(name+".pieces", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err != nil {
-		tmp.Close()
-		return nil, err
-	}
+	a.resume(ctx, pieces, 1)
 	return a, nil
+}
+
+func newLazyAssembly(dst, journalPath string, lock, directIO bool, dirs *dirCache, f manifest.File) *assembly {
+	return &assembly{
+		file: f, path: dst, journalPath: journalPath,
+		lock: lock, directIO: directIO, dirs: dirs, done: map[int64]bool{},
+	}
+}
+
+func (a *assembly) ensureOpen() error {
+	a.openOnce.Do(func() { a.openErr = a.open() })
+	return a.openErr
+}
+
+func (a *assembly) open() error {
+	if err := mkdirCached(a.dirs, filepath.Dir(a.path)); err != nil {
+		return err
+	}
+	if err := mkdirCached(a.dirs, filepath.Dir(a.journalPath)); err != nil {
+		return err
+	}
+	// A pull that failed after the file was whole left it read-only.
+	_ = os.Chmod(a.path, 0o600)
+	tmp, err := os.OpenFile(a.path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	if a.lock {
+		// Two pulls on one host may want the same file; one assembles it.
+		if err := lockFile(tmp); err != nil {
+			tmp.Close()
+			return fmt.Errorf("oci: another pull is assembling %s: %w", a.file.Path, err)
+		}
+	}
+	if err := preallocate(tmp, a.file.Size); err != nil {
+		tmp.Close()
+		return err
+	}
+	journal, err := os.OpenFile(a.journalPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		tmp.Close()
+		return err
+	}
+	a.tmp, a.journal = tmp, journal
+	if a.directIO {
+		a.dio = openDirect(a.path)
+	}
+	return nil
 }
 
 // resume takes the pieces an earlier pull recorded, each only once its
 // bytes in tmp hash to its digest again: the journal is written without
 // syncing the data, so a crash can leave a recorded piece unwritten.
-func (a *assembly) resume(ctx context.Context, pieces []ocispec.Descriptor) {
-	raw, err := os.ReadFile(a.tmp.Name() + ".pieces")
+func (a *assembly) resume(ctx context.Context, pieces []ocispec.Descriptor, workers int) {
+	raw, err := os.ReadFile(a.journalPath)
 	if err != nil {
 		return
 	}
@@ -481,16 +587,23 @@ func (a *assembly) resume(ctx context.Context, pieces []ocispec.Descriptor) {
 	for _, line := range strings.Fields(string(raw)) {
 		recorded[line] = true
 	}
+	var check []ocispec.Descriptor
 	for _, d := range pieces {
-		off := pieceOffset(d)
-		if !recorded[pieceKey(d)] {
-			continue
-		}
-		open := func() (io.ReadCloser, error) { return io.NopCloser(io.NewSectionReader(a.tmp, off, d.Size)), nil }
-		if sum, err := hashLayer(ctx, open, d.Size); err == nil && sum == d.Digest {
-			a.done[off] = true
+		if recorded[pieceKey(d)] {
+			check = append(check, d)
 		}
 	}
+	_ = parallel(ctx, len(check), max(workers, 1), func(i int) error {
+		d := check[i]
+		off := pieceOffset(d)
+		open := func() (io.ReadCloser, error) { return io.NopCloser(io.NewSectionReader(a.tmp, off, d.Size)), nil }
+		if sum, err := hashLayer(ctx, open, d.Size); err == nil && sum == d.Digest {
+			a.mu.Lock()
+			a.done[off] = true
+			a.mu.Unlock()
+		}
+		return nil
+	})
 }
 
 func pieceOffset(d ocispec.Descriptor) int64 {
@@ -502,11 +615,47 @@ func pieceKey(d ocispec.Descriptor) string {
 	return fmt.Sprintf("%s@%d", d.Digest.Encoded(), pieceOffset(d))
 }
 
+// pieceWriter writes aligned 4 KiB blocks through O_DIRECT when available and
+// falls back to the buffered descriptor for any unaligned tail or offset.
+type pieceWriter struct {
+	buf *os.File
+	dio *os.File
+	off int64
+}
+
+func (w *pieceWriter) Write(p []byte) (int, error) {
+	if w.dio != nil && len(p) >= directAlign && w.off&(directAlign-1) == 0 &&
+		uintptr(unsafe.Pointer(&p[0]))&(directAlign-1) == 0 {
+		aligned := len(p) &^ (directAlign - 1)
+		n, err := w.dio.WriteAt(p[:aligned], w.off)
+		if err == nil {
+			w.off += int64(n)
+			if aligned == len(p) {
+				return n, nil
+			}
+			m, err2 := w.buf.WriteAt(p[aligned:], w.off)
+			w.off += int64(m)
+			return n + m, err2
+		}
+		if n > 0 {
+			return n, err
+		}
+		// A share with a larger alignment requirement falls back cleanly.
+		w.dio = nil
+	}
+	n, err := w.buf.WriteAt(p, w.off)
+	w.off += int64(n)
+	return n, err
+}
+
 // fetchPiece writes one piece at its offset, checking it against its
-// digest, and records it.
+// digest, starts background writeback for buffered writes, and records it.
 func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor) error {
 	off, err := strconv.ParseInt(d.Annotations[AnnotationPieceOffset], 10, 64)
 	if err != nil {
+		return err
+	}
+	if err := a.ensureOpen(); err != nil {
 		return err
 	}
 	rc, err := target.Fetch(ctx, d)
@@ -515,17 +664,53 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 	}
 	defer rc.Close()
 	h := sha256.New()
-	n, err := copyBuffered(ctx, io.MultiWriter(io.NewOffsetWriter(a.tmp, off), h), io.LimitReader(rc, d.Size+1))
+	pw := &pieceWriter{buf: a.tmp, dio: a.dio, off: off}
+	n, err := copyBuffered(ctx, io.MultiWriter(pw, h), io.LimitReader(rc, d.Size+1))
 	if err != nil {
 		return err
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest.String() || n != d.Size {
 		return fmt.Errorf("oci: piece of %s at %d arrived as %s (%d of %d bytes)", a.file.Path, off, got, n, d.Size)
 	}
+	if a.dio == nil {
+		flushRange(a.tmp, off, d.Size)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, err = fmt.Fprintln(a.journal, pieceKey(d))
 	return err
+}
+
+// markComplete flushes the file, seals it read-only once its last piece has
+// landed, and closes the journal and O_DIRECT descriptor.
+func (a *assembly) markComplete(closeData, syncNow bool) error {
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
+	if a.journal != nil {
+		a.journal.Close()
+		a.journal = nil
+	}
+	if a.tmp == nil {
+		return nil
+	}
+	if syncNow {
+		if err := a.tmp.Sync(); err != nil {
+			return err
+		}
+	} else {
+		flushRange(a.tmp, 0, 0)
+	}
+	if err := a.tmp.Chmod(0o444); err != nil {
+		return err
+	}
+	if closeData {
+		err := a.tmp.Close()
+		a.tmp = nil
+		return err
+	}
+	return nil
 }
 
 // finish makes the assembled file the blob of its SHA-256 once the pull has
@@ -534,21 +719,44 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 //
 // The file stays open, and so locked, until it is linked into the store
 // and its name removed.
-func (a *assembly) finish(ctx context.Context, s store.Store) error {
+func (a *assembly) finish(_ context.Context, s store.Store) error {
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
+	if a.tmp == nil {
+		return nil
+	}
 	name := a.tmp.Name()
-	defer a.tmp.Close()
-	a.journal.Close()
-	if err := s.AddHashed(ctx, name, a.file.SHA256); err != nil {
+	defer func() {
+		a.tmp.Close()
+		a.tmp = nil
+	}()
+	if a.journal != nil {
+		a.journal.Close()
+		a.journal = nil
+	}
+	if err := s.Claim(name, a.file.SHA256); err != nil {
 		return err
 	}
-	os.Remove(name + ".pieces")
-	return os.Remove(name)
+	os.Remove(a.journalPath)
+	return nil
 }
 
 // abort leaves the file and its journal for the next pull to resume.
 func (a *assembly) abort() {
-	a.journal.Close()
-	a.tmp.Close()
+	if a.dio != nil {
+		a.dio.Close()
+		a.dio = nil
+	}
+	if a.journal != nil {
+		a.journal.Close()
+		a.journal = nil
+	}
+	if a.tmp != nil {
+		a.tmp.Close()
+		a.tmp = nil
+	}
 }
 
 // saveDigests records the pulled snapshot's piece and bundle digests in its

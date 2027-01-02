@@ -199,5 +199,15 @@ func claimOutput(output string) (release func(), err error) {
 			return nil, err
 		}
 	}
+	// The pull ends with a rename, which a directory in use refuses: say so
+	// before the download.
+	entries, err := os.ReadDir(output)
+	if err == nil && len(entries) > 0 {
+		err = fmt.Errorf("oci: %s exists and is not empty", output)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		release()
+		return nil, err
+	}
 	return release, nil
 }

@@ -1,7 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -144,5 +147,67 @@ func TestLinkAcrossFilesystems(t *testing.T) {
 	info, err := os.Stat(dst)
 	if err != nil || info.Mode().Perm() != 0o444 {
 		t.Fatalf("copy: %v %v", info, err)
+	}
+}
+
+type smallChunkReader struct{ r *bytes.Reader }
+
+func (s smallChunkReader) Read(p []byte) (int, error) {
+	return s.r.Read(p[:min(len(p), 16<<10)])
+}
+
+type countingWriter struct {
+	buf    bytes.Buffer
+	writes []int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.writes = append(w.writes, len(p))
+	return w.buf.Write(p)
+}
+
+// copyChecked coalesces 16 KiB TLS-sized reads into 4 MiB writes, and Write
+// + Claim / WriteFile keep blobs read-only without leaving temp files on error.
+func TestWriteBuffersSmallReads(t *testing.T) {
+	ctx := context.Background()
+	want := bytes.Repeat([]byte("warmctl "), (9<<20)/8)
+	cw := &countingWriter{}
+	n, err := copyChecked(ctx, cw, smallChunkReader{bytes.NewReader(want)})
+	if err != nil || n != int64(len(want)) || !bytes.Equal(cw.buf.Bytes(), want) {
+		t.Fatalf("copyChecked: %d, %v", n, err)
+	}
+	if fmt.Sprint(cw.writes) != fmt.Sprint([]int{4 << 20, 4 << 20, 1 << 20}) {
+		t.Fatalf("writes %v", cw.writes)
+	}
+
+	s := Store{Root: t.TempDir()}
+	sum := sha256.Sum256(want)
+	dig := hex.EncodeToString(sum[:])
+	tmp, err := s.Write(ctx, smallChunkReader{bytes.NewReader(want)}, dig, int64(len(want)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Claim(tmp, dig); err != nil {
+		t.Fatal(err)
+	}
+	blob, _ := s.BlobPath(dig)
+	if info, err := os.Stat(blob); err != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("claimed blob: %v %v", info, err)
+	}
+
+	// Small file (<4 MiB) bad digest never creates a file.
+	if _, err := s.Write(ctx, bytes.NewReader([]byte("bad")), abc, 3); err == nil {
+		t.Fatal("accepted corrupted small blob")
+	}
+	dst := filepath.Join(t.TempDir(), "direct.bin")
+	if err := WriteFile(ctx, dst, bytes.NewReader([]byte("abc")), abc, 3); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(dst); err != nil || info.Mode().Perm() != 0o444 {
+		t.Fatalf("WriteFile: %v %v", info, err)
+	}
+	// Overwriting a read-only destination replaces without truncating an inode.
+	if err := WriteFile(ctx, dst, bytes.NewReader([]byte("abc")), abc, 3); err != nil {
+		t.Fatalf("WriteFile replace: %v", err)
 	}
 }

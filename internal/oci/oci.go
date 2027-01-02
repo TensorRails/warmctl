@@ -91,6 +91,16 @@ func (o Options) workers() int {
 	return 64
 }
 
+// pullWorkers defaults higher than push/mirror because object-store registries
+// (such as Cloudflare R2 behind registry.warmctl.io) cap per-connection
+// download speed well below a GPU node's link.
+func (o Options) pullWorkers() int {
+	if o.Concurrency > 0 {
+		return o.Concurrency
+	}
+	return 128
+}
+
 // sharedTransport is the one transport of the process, so that connections
 // to a registry are reused across its repositories.
 var sharedTransport = sync.OnceValue(transport)
@@ -260,7 +270,9 @@ func pushIfMissing(ctx context.Context, p *pusher, d ocispec.Descriptor,
 }
 
 // Pull fetches the snapshot ref names into the store and links it into
-// output, which must not exist. It returns the snapshot's manifest.
+// output, which must not exist. When s.Root is empty, Pull writes directly
+// into a resumable staging directory beside output without a blob store.
+// It returns the snapshot's manifest.
 func Pull(ctx context.Context, target oras.Target, ref, output string, s store.Store,
 	o Options) (m manifest.Manifest, err error) {
 	defer func() { o.Arrivals.End(err) }()
@@ -277,10 +289,8 @@ func Pull(ctx context.Context, target oras.Target, ref, output string, s store.S
 			return m, err
 		}
 	}
-	if err := roomFor(s, m.Files); err != nil {
-		return m, err
-	}
-	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
+	st, err := initPullState(s, output, m.Files)
+	if err != nil {
 		return m, err
 	}
 	release, err := claimOutput(output)
@@ -288,74 +298,226 @@ func Pull(ctx context.Context, target oras.Target, ref, output string, s store.S
 		return m, err
 	}
 	defer release()
-	// A pull that a restore follows writes the snapshot's directory in
-	// place; any other writes a temporary one and renames it at the end.
-	dir := output
-	if o.Arrivals == nil {
-		dir, err = os.MkdirTemp(filepath.Dir(output), ".pull-")
-	} else {
-		err = os.Mkdir(output, 0o755)
-	}
+	dir, err := pullDir(ctx, output, desc.Digest.String(), m.Files, o, &st)
 	if err != nil {
 		return m, err
 	}
 	pulled := false
 	defer func() {
-		if !pulled {
+		if !pulled && !st.direct {
 			os.RemoveAll(dir)
 		}
 	}()
 	o.Arrivals.Begin(output, m, config)
 	got := &tally{}
-	if err := download(ctx, target, s, arrivalOrder(m, files), dir, got, o); err != nil {
+	dl := newDownloader(ctx, target, s, dir, o, got, st)
+	if err := dl.run(m, arrivalOrder(m, files), o); err != nil {
 		return m, err
 	}
 	saveDigests(dir, m.Files, am.Layers)
 	if err := complete(dir, output, config); err != nil {
 		return m, err
 	}
+	if st.direct {
+		// Only now: a pull that could not move dir into place resumes from it.
+		os.Remove(filepath.Join(output, directRefFile))
+	}
 	pulled = true
 	o.logf("pulled %s into %s: %d files in %d blobs, %d downloaded, %.2f GiB", desc.Digest, output,
-		len(m.Files), len(distinct(am.Layers)), got.blobs,
-		float64(got.bytes)/(1<<30))
+		len(m.Files), len(distinct(am.Layers)), got.blobs, float64(got.bytes)/(1<<30))
 	return m, nil
 }
 
-// download brings every file the store lacks into it, all at once: whole-file
-// blobs stream into the store, bundles split into it, pieces go into their
-// file's assembly. Each file is linked into dir as soon as its blob is
-// stored, in the order of files.
-func download(ctx context.Context, target oras.Target, s store.Store, files []fileLayers, dir string, got *tally,
-	o Options) error {
-	dl := &downloader{ctx: ctx, target: stallGuard{target, stallAfter}, s: s, dir: dir, arrivals: o.Arrivals,
-		got: got, seen: map[string]bool{}, waiting: map[string][]manifest.File{}, written: map[string]string{}}
-	defer dl.abort(o)
-	for _, fl := range files {
-		if err := dl.schedule(fl); err != nil {
-			return err
+type pullState struct {
+	direct   bool
+	present  map[string]bool
+	existing map[string]string
+	partial  map[string]bool
+	resumed  int64
+}
+
+func initPullState(s store.Store, output string, files []manifest.File) (pullState, error) {
+	st := pullState{direct: s.Root == ""}
+	if !st.direct {
+		st.present, st.partial = scanStore(s)
+		if err := roomFor(s.Blobs(), s.Root, files, st.present, 0); err != nil {
+			return st, err
 		}
+	}
+	return st, os.MkdirAll(filepath.Dir(output), 0o755)
+}
+
+// pullDir prepares the directory a pull fills: a temporary one for a store
+// pull, output itself when Arrivals streams into a restore, or a resumable
+// staging directory beside output for a direct pull.
+func pullDir(ctx context.Context, output, digestStr string, files []manifest.File, o Options,
+	st *pullState) (string, error) {
+	if st.direct {
+		parent := filepath.Dir(output)
+		dir, p, ex, part, res, onDisk, err := prepareDirect(ctx, output, digestStr, files, o.pullWorkers())
+		if err != nil {
+			return "", err
+		}
+		if err := roomFor(parent, parent, files, p, onDisk); err != nil {
+			if res == 0 && onDisk == 0 {
+				os.RemoveAll(dir)
+			}
+			return "", err
+		}
+		st.present, st.existing, st.partial, st.resumed = p, ex, part, res
+		return dir, nil
+	}
+	if o.Arrivals == nil {
+		return os.MkdirTemp(filepath.Dir(output), ".pull-")
+	}
+	return output, os.Mkdir(output, 0o755)
+}
+
+func newDownloader(ctx context.Context, target oras.Target, s store.Store, dir string, o Options, got *tally,
+	st pullState) *downloader {
+	fsPath := dir
+	if !st.direct {
+		fsPath = s.Blobs()
+	}
+	return &downloader{
+		ctx:       ctx,
+		target:    stallGuard{target, stallAfter},
+		s:         s,
+		direct:    st.direct,
+		networkFS: isNetworkFS(fsPath),
+		directIO:  useDirectIO(fsPath) && o.Arrivals == nil,
+		dir:       dir,
+		arrivals:  o.Arrivals,
+		got:       got,
+		present:   st.present,
+		existing:  st.existing,
+		partial:   st.partial,
+		resumed:   st.resumed,
+		dirs:      &dirCache{},
+		seen:      map[string]bool{},
+		waiting:   map[string][]manifest.File{},
+		written:   map[string]string{},
+	}
+}
+
+// run brings every file the destination lacks into it: whole-file blobs stream
+// in, bundles split concurrently, and pieces are interleaved across active
+// files so workers do not contend on one file's inode lock.
+func (dl *downloader) run(m manifest.Manifest, files []fileLayers, o Options) error {
+	defer dl.abort(o)
+	workers := o.pullWorkers()
+	jobs, err := dl.buildJobs(m, files, workers)
+	if err != nil {
+		return err
 	}
 	if dl.resumed > 0 {
 		o.logf("resuming: %.2f GiB of pieces are left from an earlier pull", gib(dl.resumed))
 	}
-	stop := meter(o, "pulled", dl.total, got)
-	err := parallel(ctx, len(dl.jobs), o.workers(), func(i int) error { return dl.jobs[i]() })
+	if len(dl.already) > 0 {
+		if err := parallel(dl.ctx, len(dl.already), workers, func(i int) error {
+			return dl.placePresent(dl.already[i])
+		}); err != nil {
+			return err
+		}
+	}
+	stop := meter(o, "pulled", dl.total, dl.got)
+	err = parallel(dl.ctx, len(jobs), workers, func(i int) error { return jobs[i]() })
 	stop()
 	if err != nil {
 		return err
 	}
 	// What an earlier pull left may not be on disk either.
-	size, start := gib(got.bytes+dl.resumed), time.Now()
+	size, start := gib(dl.got.bytes+dl.resumed), time.Now()
 	stop = o.track(func() progress.Status {
 		return progress.Status{Text: fmt.Sprintf("syncing %.1f GiB to disk", size)}
 	})
-	err = dl.commit()
+	err = dl.commit(workers)
 	stop()
 	if err != nil {
 		return err
 	}
 	o.logf("synced %.2f GiB to disk in %.1fs", size, time.Since(start).Seconds())
 	return nil
+}
+
+type pendingPiece struct {
+	asm    *assembly
+	layers []ocispec.Descriptor
+}
+
+// buildJobs schedules transfers in tier order (preserving launch/first/weights
+// when Arrivals is set, or one tier otherwise), interleaving pieces across
+// distinct files and resuming any partial assemblies in parallel.
+func (dl *downloader) buildJobs(m manifest.Manifest, files []fileLayers, workers int) ([]func() error, error) {
+	var tiers map[string]int
+	if dl.arrivals != nil {
+		tiers = fileTiers(m)
+	}
+	var nonPiece [3][]func() error
+	var pieceLists [3][]pendingPiece
+	var toResume []pendingPiece
+	for _, fl := range files {
+		tier := 0
+		if tiers != nil {
+			tier = layerTier(tiers, fl)
+		}
+		if fl.layers[0].MediaType != PieceType {
+			if job := dl.nonPieceJob(fl); job != nil {
+				nonPiece[tier] = append(nonPiece[tier], job)
+			}
+			continue
+		}
+		a, ok, err := dl.prepareAssembly(fl.files[0])
+		if err != nil || !ok {
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		p := pendingPiece{asm: a, layers: fl.layers}
+		pieceLists[tier] = append(pieceLists[tier], p)
+		if dl.partial[fl.files[0].SHA256] {
+			toResume = append(toResume, p)
+		}
+	}
+	if err := dl.resumeAssemblies(toResume, workers); err != nil {
+		return nil, err
+	}
+	return dl.assembleJobList(nonPiece, pieceLists, workers)
+}
+
+func (dl *downloader) resumeAssemblies(toResume []pendingPiece, workers int) error {
+	if len(toResume) == 0 {
+		return nil
+	}
+	sub := max(workers/len(toResume), 1)
+	return parallel(dl.ctx, len(toResume), workers, func(i int) error {
+		if err := toResume[i].asm.ensureOpen(); err != nil {
+			return err
+		}
+		toResume[i].asm.resume(dl.ctx, toResume[i].layers, sub)
+		return nil
+	})
+}
+
+func (dl *downloader) assembleJobList(nonPiece [3][]func() error, pieceLists [3][]pendingPiece,
+	workers int) ([]func() error, error) {
+	var jobs []func() error
+	for tier := range nonPiece {
+		jobs = append(jobs, nonPiece[tier]...)
+		queues := make([][]func() error, 0, len(pieceLists[tier]))
+		for _, p := range pieceLists[tier] {
+			q, err := dl.pieceJobs(p.asm, p.layers)
+			if err != nil {
+				return nil, err
+			}
+			if len(q) > 0 {
+				queues = append(queues, q)
+			}
+		}
+		jobs = append(jobs, interleave(queues, workers, dl.arrivals == nil)...)
+	}
+	return jobs, nil
 }
 
 // complete writes manifest.json, which makes dir a snapshot, and moves a
@@ -374,21 +536,28 @@ func complete(dir, output string, config []byte) error {
 }
 
 type downloader struct {
-	ctx      context.Context
-	target   oras.ReadOnlyTarget
-	s        store.Store
-	dir      string
-	arrivals *Arrivals
-	got      *tally
-	seen     map[string]bool
-	jobs     []func() error
-	asms     []*assembly
-	total    int64
-	resumed  int64
-	mu       sync.Mutex
-	waiting  map[string][]manifest.File // by SHA-256: files to link once their bytes are checked
-	written  map[string]string          // by SHA-256: files written and checked, for the store to claim
-	finished []*assembly                // assembled and checked, for the store to claim
+	ctx       context.Context
+	target    oras.ReadOnlyTarget
+	s         store.Store
+	direct    bool
+	networkFS bool
+	directIO  bool
+	dir       string
+	arrivals  *Arrivals
+	got       *tally
+	present   map[string]bool
+	existing  map[string]string // direct resume: sha -> path already verified in dir
+	partial   map[string]bool   // assemblies with prior state on disk
+	dirs      *dirCache
+	seen      map[string]bool
+	already   []manifest.File // files already present to link in parallel
+	asms      []*assembly
+	total     int64
+	resumed   int64
+	mu        sync.Mutex
+	waiting   map[string][]manifest.File // by SHA-256: files to link once their bytes are checked
+	written   map[string]string          // by SHA-256: files written and checked, for the store to claim
+	finished  []*assembly                // assembled and checked, for the store to claim
 }
 
 // A pull syncs nothing until every blob is written, then the filesystem
@@ -398,9 +567,13 @@ type downloader struct {
 // claims a blob only after that sync, so it never holds a blob that is not
 // on disk.
 
-// write streams a blob's bytes next to the store, checked, and links the
-// files waiting for them. A second copy, from a retried bundle, is dropped.
+// write streams a blob's bytes into the store (or directly into dir in direct
+// mode), checked, and links the files waiting for them. A second copy, from a
+// retried bundle, is dropped.
 func (dl *downloader) write(sha string, r io.Reader, size int64) error {
+	if dl.direct {
+		return dl.writeDirect(sha, r, size)
+	}
 	name, err := dl.s.Write(dl.ctx, r, sha, size)
 	if err != nil {
 		return err
@@ -417,36 +590,128 @@ func (dl *downloader) write(sha string, r io.Reader, size int64) error {
 	return dl.checked(sha, name)
 }
 
-// has reports a blob this pull wrote or the store holds.
+func (dl *downloader) writeDirect(sha string, r io.Reader, size int64) error {
+	dl.mu.Lock()
+	if _, dup := dl.written[sha]; dup {
+		dl.mu.Unlock()
+		return nil
+	}
+	files := dl.waiting[sha]
+	dl.mu.Unlock()
+	if len(files) == 0 {
+		return nil
+	}
+	dst, err := under(dl.dir, files[0].Path)
+	if err != nil {
+		return err
+	}
+	if err := mkdirCached(dl.dirs, filepath.Dir(dst)); err != nil {
+		return err
+	}
+	if err := store.WriteFile(dl.ctx, dst, r, sha, size); err != nil {
+		return err
+	}
+	dl.mu.Lock()
+	dl.written[sha] = dst
+	files = dl.waiting[sha]
+	delete(dl.waiting, sha)
+	dl.mu.Unlock()
+	return dl.linkDirect(dst, files)
+}
+
+func (dl *downloader) linkDirect(src string, files []manifest.File) error {
+	for _, f := range files {
+		dst, err := under(dl.dir, f.Path)
+		if err != nil {
+			return err
+		}
+		if dst != src {
+			if err := mkdirCached(dl.dirs, filepath.Dir(dst)); err != nil {
+				return err
+			}
+			if err := linkReplace(dl.ctx, src, dst, f.SHA256); err != nil {
+				return err
+			}
+		}
+		dl.arrivals.Arrived(f.Path)
+	}
+	return nil
+}
+
+// hardLink is os.Link; a test makes it fail as a share without hard links does.
+var hardLink = os.Link
+
+// linkReplace makes dst a hard link to src, whose bytes hash to sha, or a
+// copy of it on a share that has no hard links or allows no more of them.
+func linkReplace(ctx context.Context, src, dst, sha string) error {
+	err := hardLink(src, dst)
+	if err == nil {
+		return nil
+	}
+	if rmErr := os.Remove(dst); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return rmErr
+	}
+	if errors.Is(err, os.ErrExist) && hardLink(src, dst) == nil {
+		return nil
+	}
+	return store.CopyAs(ctx, src, sha, dst)
+}
+
+// has reports a blob this pull wrote or already has.
 func (dl *downloader) has(sha string) bool {
 	dl.mu.Lock()
 	_, ok := dl.written[sha]
 	dl.mu.Unlock()
-	return ok || dl.s.Has(sha)
+	return ok || dl.present[sha]
 }
 
-// commit syncs what the pull wrote, makes it blobs of the store, and links
-// the files that waited for the store.
-func (dl *downloader) commit() error {
+// commit syncs what the pull wrote, makes it blobs of the store in parallel,
+// and links any files that waited for the store.
+func (dl *downloader) commit(workers int) error {
+	if dl.direct {
+		for sha, fs := range dl.waiting {
+			return fmt.Errorf("oci: %s (%s) was never stored", fs[0].Path, sha)
+		}
+		if err := store.SyncDir(dl.ctx, dl.dir); err != nil {
+			return err
+		}
+		os.RemoveAll(filepath.Join(dl.dir, directPiecesDir))
+		return nil
+	}
 	if err := dl.s.Sync(dl.ctx); err != nil {
 		return err
 	}
+	type pair struct{ sha, name string }
+	claims := make([]pair, 0, len(dl.written))
 	for sha, name := range dl.written {
-		if err := dl.s.Claim(name, sha); err != nil {
+		claims = append(claims, pair{sha, name})
+	}
+	if err := parallel(dl.ctx, len(claims), workers, func(i int) error {
+		if err := dl.s.Claim(claims[i].name, claims[i].sha); err != nil {
 			return err
 		}
-		delete(dl.written, sha)
+		dl.mu.Lock()
+		delete(dl.written, claims[i].sha)
+		dl.mu.Unlock()
+		return nil
+	}); err != nil {
+		return err
 	}
-	for len(dl.finished) > 0 {
-		if err := dl.finished[0].finish(dl.ctx, dl.s); err != nil {
-			return err
-		}
-		dl.finished = dl.finished[1:]
+	asms := dl.finished
+	if err := parallel(dl.ctx, len(asms), workers, func(i int) error {
+		return asms[i].finish(dl.ctx, dl.s)
+	}); err != nil {
+		return err
 	}
+	dl.finished = nil
+	wait := make([]string, 0, len(dl.waiting))
 	for sha := range dl.waiting {
-		if err := dl.stored(sha); err != nil {
-			return err
-		}
+		wait = append(wait, sha)
+	}
+	if err := parallel(dl.ctx, len(wait), workers, func(i int) error {
+		return dl.stored(wait[i])
+	}); err != nil {
+		return err
 	}
 	for sha, fs := range dl.waiting {
 		return fmt.Errorf("oci: %s (%s) was never stored", fs[0].Path, sha)
@@ -454,18 +719,27 @@ func (dl *downloader) commit() error {
 	return nil
 }
 
-// need claims a file the store lacks, once per SHA-256. A file the store
-// has is linked at once; any other waits for its blob.
-func (dl *downloader) need(f manifest.File) (bool, error) {
-	if !dl.seen[f.SHA256] && dl.s.Has(f.SHA256) {
-		return false, dl.place(f)
+// need claims a file the destination lacks, once per SHA-256. A file already
+// present is queued to link in parallel; any other waits for its blob.
+func (dl *downloader) need(f manifest.File) bool {
+	if !dl.seen[f.SHA256] && dl.present[f.SHA256] {
+		dl.already = append(dl.already, f)
+		return false
 	}
 	dl.waiting[f.SHA256] = append(dl.waiting[f.SHA256], f)
 	if dl.seen[f.SHA256] {
-		return false, nil
+		return false
 	}
 	dl.seen[f.SHA256] = true
-	return true, nil
+	return true
+}
+
+func (dl *downloader) placePresent(f manifest.File) error {
+	if dl.direct {
+		src := dl.existing[f.SHA256]
+		return dl.linkDirect(src, []manifest.File{f})
+	}
+	return dl.place(f)
 }
 
 // checked links the files waiting for sha to name, which holds their bytes,
@@ -484,7 +758,7 @@ func (dl *downloader) checked(sha, name string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		if err := mkdirCached(dl.dirs, filepath.Dir(dst)); err != nil {
 			return err
 		}
 		if os.Link(name, dst) != nil {
@@ -517,25 +791,31 @@ func (dl *downloader) stored(sha string) error {
 
 // place links a stored file into the snapshot directory.
 func (dl *downloader) place(f manifest.File) error {
-	if err := link(dl.ctx, dl.s, f, dl.dir); err != nil {
+	dst, err := under(dl.dir, f.Path)
+	if err != nil {
+		return err
+	}
+	if err := mkdirCached(dl.dirs, filepath.Dir(dst)); err != nil {
+		return err
+	}
+	if err := dl.s.Link(dl.ctx, f.SHA256, dst); err != nil {
 		return err
 	}
 	dl.arrivals.Arrived(f.Path)
 	return nil
 }
 
-// add queues a transfer of a blob of size, counted once it is done, and
-// then done after it.
-func (dl *downloader) add(size int64, fn, then func() error) {
+// makeJob builds a retried transfer job counted once done, followed by then.
+func (dl *downloader) makeJob(size int64, fn, then func() error) func() error {
 	dl.total += size
-	dl.jobs = append(dl.jobs, func() error {
+	return func() error {
 		err := retryBlob(dl.ctx, fn)
 		if err == nil {
 			dl.got.add(size)
 			err = then()
 		}
 		return err
-	})
+	}
 }
 
 // retryBlob runs a blob's transfer again after a transient failure: a 5xx,
@@ -557,29 +837,21 @@ func retryBlob(ctx context.Context, fn func() error) error {
 	}
 }
 
-func (dl *downloader) schedule(fl fileLayers) error {
-	switch fl.layers[0].MediaType {
-	case BundleType:
-		return dl.scheduleBundle(fl)
-	case PieceType:
-		return dl.schedulePieces(fl)
+func (dl *downloader) nonPieceJob(fl fileLayers) func() error {
+	if fl.layers[0].MediaType == BundleType {
+		return dl.bundleJob(fl)
 	}
 	d, f := fl.layers[0], fl.files[0]
-	if need, err := dl.need(f); err != nil || !need {
-		return err
+	if !dl.need(f) {
+		return nil
 	}
-	dl.add(d.Size, func() error { return fetch(dl.ctx, dl.target, d, dl.write) }, func() error { return nil })
-	return nil
+	return dl.makeJob(d.Size, func() error { return fetch(dl.ctx, dl.target, d, dl.write) }, func() error { return nil })
 }
 
-func (dl *downloader) scheduleBundle(fl fileLayers) error {
+func (dl *downloader) bundleJob(fl fileLayers) func() error {
 	want := map[string]bool{}
 	for _, f := range fl.files {
-		need, err := dl.need(f)
-		if err != nil {
-			return err
-		}
-		if need {
+		if dl.need(f) {
 			want[f.SHA256] = true
 		}
 	}
@@ -587,47 +859,65 @@ func (dl *downloader) scheduleBundle(fl fileLayers) error {
 		return nil
 	}
 	d := fl.layers[0]
-	dl.add(d.Size, func() error { return fetchBundle(dl.ctx, dl.target, d, fl.files, want, dl.has, dl.write) },
-		func() error { return nil })
-	return nil
+	return dl.makeJob(d.Size, func() error {
+		return fetchBundle(dl.ctx, dl.target, d, fl.files, want, dl.has, dl.write)
+	}, func() error { return nil })
 }
 
-func (dl *downloader) schedulePieces(fl fileLayers) error {
-	f := fl.files[0]
-	if need, err := dl.need(f); err != nil || !need {
-		return err
+func (dl *downloader) prepareAssembly(f manifest.File) (*assembly, bool, error) {
+	if !dl.need(f) {
+		return nil, false, nil
 	}
-	a, err := newAssembly(dl.ctx, dl.s, f, fl.layers)
-	if err != nil {
-		return err
+	var dst, journal string
+	if dl.direct {
+		var err error
+		if dst, err = under(dl.dir, f.Path); err != nil {
+			return nil, false, err
+		}
+		journal = filepath.Join(dl.dir, directPiecesDir, f.SHA256)
+	} else {
+		dst = filepath.Join(dl.s.Blobs(), ".assemble-"+f.SHA256)
+		journal = dst + ".pieces"
 	}
+	a := newLazyAssembly(dst, journal, !dl.direct, dl.directIO, dl.dirs, f)
 	dl.asms = append(dl.asms, a)
-	// The job that writes the file's last piece hands it on, checked; a
-	// file an earlier pull left whole is handed on now.
+	return a, true, nil
+}
+
+func (dl *downloader) pieceJobs(a *assembly, layers []ocispec.Descriptor) ([]func() error, error) {
+	f := a.file
 	finish := func() error {
 		if a.left.Add(-1) > 0 {
 			return nil
 		}
+		if err := a.markComplete(dl.direct, dl.networkFS && !dl.direct); err != nil {
+			return err
+		}
+		if dl.direct {
+			os.Remove(a.journalPath)
+			dl.mu.Lock()
+			dl.written[f.SHA256] = a.path
+			files := dl.waiting[f.SHA256]
+			delete(dl.waiting, f.SHA256)
+			dl.mu.Unlock()
+			return dl.linkDirect(a.path, files)
+		}
 		dl.mu.Lock()
 		dl.finished = append(dl.finished, a)
 		dl.mu.Unlock()
-		// Read-only, as the blob will be: CRIU checks the mode of a file
-		// a restored process maps.
-		if err := a.tmp.Chmod(0o444); err != nil {
-			return err
-		}
-		return dl.checked(f.SHA256, a.tmp.Name())
+		return dl.checked(f.SHA256, a.path)
 	}
 	a.left.Store(1)
-	for _, d := range fl.layers {
+	var jobs []func() error
+	for _, d := range layers {
 		if a.done[pieceOffset(d)] {
 			dl.resumed += d.Size
 			continue
 		}
 		a.left.Add(1)
-		dl.add(d.Size, func() error { return a.fetchPiece(dl.ctx, dl.target, d) }, finish)
+		jobs = append(jobs, dl.makeJob(d.Size, func() error { return a.fetchPiece(dl.ctx, dl.target, d) }, finish))
 	}
-	return finish()
+	return jobs, finish()
 }
 
 // abort keeps what a failed pull got for the next one: the blobs written,
@@ -635,18 +925,20 @@ func (dl *downloader) schedulePieces(fl fileLayers) error {
 // After an interrupt that sync still runs, until another one: then the blobs
 // are given up. The caller cleans up either way.
 func (dl *downloader) abort(o Options) {
-	synced := false
-	if len(dl.written) > 0 {
-		ctx, stop := signal.NotifyContext(context.WithoutCancel(dl.ctx), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if dl.ctx.Err() != nil {
-			o.logf("interrupted: syncing what was pulled for the next pull to resume; interrupt again to drop it and quit")
+	if !dl.direct {
+		synced := false
+		if len(dl.written) > 0 {
+			ctx, stop := signal.NotifyContext(context.WithoutCancel(dl.ctx), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			if dl.ctx.Err() != nil {
+				o.logf("interrupted: syncing what was pulled for the next pull to resume; interrupt again to drop it and quit")
+			}
+			synced = dl.s.Sync(ctx) == nil
 		}
-		synced = dl.s.Sync(ctx) == nil
-	}
-	for sha, name := range dl.written {
-		if !synced || dl.s.Claim(name, sha) != nil {
-			os.Remove(name)
+		for sha, name := range dl.written {
+			if !synced || dl.s.Claim(name, sha) != nil {
+				os.Remove(name)
+			}
 		}
 	}
 	for _, a := range dl.asms {
@@ -688,7 +980,6 @@ func resolve(ctx context.Context, target oras.ReadOnlyTarget, ref string) (ocisp
 	return desc, am, m, config, err
 }
 
-// fetch streams a blob into the store.
 // fetch hands a whole-file blob to write.
 func fetch(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor,
 	write func(sha string, r io.Reader, size int64) error) error {
@@ -698,15 +989,6 @@ func fetch(ctx context.Context, target oras.ReadOnlyTarget, d ocispec.Descriptor
 	}
 	defer rc.Close()
 	return write(d.Digest.Encoded(), rc, d.Size)
-}
-
-// link places a stored file at its path under dir.
-func link(ctx context.Context, s store.Store, f manifest.File, dir string) error {
-	dst, err := under(dir, f.Path)
-	if err != nil {
-		return err
-	}
-	return s.Link(ctx, f.SHA256, dst)
 }
 
 // under is where a snapshot file of path p lives in dir.

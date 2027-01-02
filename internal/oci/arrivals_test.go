@@ -271,14 +271,15 @@ func TestClaimOutput(t *testing.T) {
 		t.Fatalf("a second pull into the same directory: %v", err)
 	}
 	release()
-	// A directory without the mark is not this pull's to remove.
+	// A directory without the mark is not this pull's to remove: it is refused.
 	os.MkdirAll(out, 0o755)
 	os.WriteFile(filepath.Join(out, "notes"), []byte("mine"), 0o644)
-	release, err = claimOutput(out)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := claimOutput(out); err == nil || !strings.Contains(err.Error(), "not empty") {
+		t.Fatalf("a pull into a directory in use: %v", err)
 	}
-	release()
+	if _, err := os.Stat(out + ".pulling"); !os.IsNotExist(err) {
+		t.Fatalf("the refused pull left its mark: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(out, "notes")); err != nil {
 		t.Fatalf("a directory the pull did not write was removed: %v", err)
 	}

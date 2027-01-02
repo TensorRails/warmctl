@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+- `pull` onto NFS and virtiofs shares is up to 3.8× faster end to end:
+  - `pull --output DIR` on a different file system than `/var/lib/warmctl`
+    (without `--state-dir`) writes directly to `DIR`'s file system in a
+    resumable `DIR.pull` staging directory, avoiding root-disk exhaustion,
+    cross-device copies and leftover hidden blob stores, and cutting metadata
+    RPCs in half. Such a pull does not use blobs that `/var/lib/warmctl`
+    already holds; `--state-dir /var/lib/warmctl` still does.
+  - Piece-assembled files on FUSE/virtiofs shares use `O_DIRECT` writes (when
+    not streaming into `warmctl up`), and all pulls interleave pieces
+    proportionally across files so large CRIU files bypass exclusive buffered
+    inode locks (828 MB/s vs 184 MB/s on one file in Nebius `eu-south1`) and
+    finish alongside weights instead of straggling at the tail. Real NFS mounts
+    stay buffered in 4 MiB blocks to avoid per-RPC `FILE_SYNC` stalls.
+  - Whole-file and bundled blob writes (`store.Write` / `WriteFile`) coalesce
+    16 KiB TLS reads into pooled 4 MiB blocks, verify files under 4 MiB in
+    memory before writing in one syscall with fd-based `fchmod`, and unpack
+    small-file bundles concurrently across up to 32 writers.
+  - Startup replaces thousands of sequential `stat` and `fallocate` calls with
+    one directory scan, lazy parallel assembly setup, and parallel resume
+    verification; `commit` claims and links blobs in parallel and flushes
+    assembled files per file on network shares.
+  - Default `pull` concurrency is now `128` (`push` stays `64`). On a Nebius
+    RTX PRO 6000 (`eu-south1`, virtiofs share) from `registry.warmctl.io`:
+    `gemma4-26b-a4b` (56.0 GiB) dropped from `65.7 s` (915 MB/s) in beta.30 to
+    `17.2 s` (3,488 MB/s, `0.2 s` sync), and `glm53-flash` (376.3 GiB, 6,989
+    files) pulled in `87.8 s` (4,600 MB/s end to end, `1.4 s` sync).
+
+- `pull --output DIR` fails before the download, not after it, when `DIR` is in
+  use.
+
 ## v2.0.0-beta.30 — 2027-01-02
 
 - The benchmark of the web pages shows the right rate and progress while it runs for
