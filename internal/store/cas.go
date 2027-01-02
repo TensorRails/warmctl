@@ -24,6 +24,9 @@ import (
 // Store is a blob directory.
 type Store struct {
 	Root string
+	// Lazy leaves what Write wrote to the kernel, or to Sync, instead of
+	// starting to write it to disk at once.
+	Lazy bool
 }
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -311,7 +314,7 @@ func (s Store) Write(ctx context.Context, r io.Reader, digest string, size int64
 		}
 		return f, err
 	}
-	return writeChecked(ctx, create, r, digest, size)
+	return writeChecked(ctx, create, r, digest, size, s.Lazy)
 }
 
 // WriteFile streams r directly into dst (read-only once complete), checking
@@ -331,12 +334,12 @@ func WriteFile(ctx context.Context, dst string, r io.Reader, digest string, size
 		}
 		return f, err
 	}
-	_, err := writeChecked(ctx, create, r, digest, size)
+	_, err := writeChecked(ctx, create, r, digest, size, false)
 	return err
 }
 
 func writeChecked(ctx context.Context, create func() (*os.File, error),
-	r io.Reader, digest string, size int64) (string, error) {
+	r io.Reader, digest string, size int64, lazy bool) (string, error) {
 	if size >= 0 && size < 4<<20 {
 		return writeSmall(ctx, create, r, digest, size)
 	}
@@ -352,7 +355,9 @@ func writeChecked(ctx context.Context, create func() (*os.File, error),
 		}
 	}
 	if err == nil {
-		flushFile(f)
+		if !lazy {
+			flushFile(f)
+		}
 		err = f.Chmod(0o444)
 	}
 	if closeErr := f.Close(); err == nil {

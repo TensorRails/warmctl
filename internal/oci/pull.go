@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -247,4 +248,23 @@ func layerTier(tiers map[string]int, fl fileLayers) int {
 		tier = min(tier, t)
 	}
 	return tier
+}
+
+// dirtyLimit is mayStayDirty; a test sets its own.
+var dirtyLimit = mayStayDirty
+
+// dirtyRoom reads from /proc/vmstat the pages that may wait to be written.
+func dirtyRoom(vmstat string) int64 {
+	var pages [2]int64
+	for i, name := range []string{"nr_dirty_background_threshold ", "nr_dirty_threshold "} {
+		for line := range strings.Lines(vmstat) {
+			if v, ok := strings.CutPrefix(line, name); ok {
+				pages[i], _ = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			}
+		}
+		if pages[i] == 0 {
+			return 0
+		}
+	}
+	return (pages[0] + pages[1]) / 2
 }

@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/TensorRails/warmctl/v2/internal/manifest"
 )
@@ -26,11 +27,22 @@ type Arrivals struct {
 	ended   bool
 	err     error
 	changed chan struct{}
+	// What the restore tells the pull.
+	receiver, engine *event
 }
+
+// How long a pull waits for the restore at most: a Docker slow to start the
+// receiver does not stop the download too, and a restore that hangs does not
+// keep the snapshot off the disk.
+const (
+	receiverWait = 5 * time.Second
+	engineWait   = 2 * time.Minute
+)
 
 // NewArrivals is for one pull, set as its Options.Arrivals.
 func NewArrivals() *Arrivals {
-	return &Arrivals{begun: make(chan struct{}), in: map[string]bool{}, changed: make(chan struct{})}
+	return &Arrivals{begun: make(chan struct{}), in: map[string]bool{}, changed: make(chan struct{}),
+		receiver: newEvent(), engine: newEvent()}
 }
 
 // Begun is closed once Dir and Manifest are known.
@@ -87,6 +99,35 @@ func (a *Arrivals) Done(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		}
+	}
+}
+
+// ReceiverRuns tells the pull that the receiver runs, or will not start soon:
+// it goes on past the files the receiver starts with.
+func (a *Arrivals) ReceiverRuns() { a.receiver.close() }
+
+// EngineAwake tells the pull that the restore needs the disk no more: it
+// writes back what it brought.
+func (a *Arrivals) EngineAwake() { a.engine.close() }
+
+// event is something that happens once.
+type event struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func newEvent() *event { return &event{ch: make(chan struct{})} }
+
+func (e *event) close() { e.once.Do(func() { close(e.ch) }) }
+
+// wait returns when e happened, after atMost, or when ctx ends.
+func (e *event) wait(ctx context.Context, atMost time.Duration) {
+	t := time.NewTimer(atMost)
+	defer t.Stop()
+	select {
+	case <-e.ch:
+	case <-t.C:
+	case <-ctx.Done():
 	}
 }
 

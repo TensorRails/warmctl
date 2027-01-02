@@ -245,13 +245,16 @@ func TestCheckHost(t *testing.T) {
 }
 
 type fakeArrival struct {
-	m      manifest.Manifest
-	waited []string
-	err    error
+	m        manifest.Manifest
+	waited   []string
+	err      error
+	released bool
 }
 
 func (a *fakeArrival) Manifest() manifest.Manifest { return a.m }
 func (a *fakeArrival) ManifestJSON() []byte        { return []byte(`{"id":"s"}`) }
+func (a *fakeArrival) ReceiverRuns()               { a.released = true }
+func (a *fakeArrival) EngineAwake()                {}
 func (a *fakeArrival) Wait(_ context.Context, paths []string) error {
 	a.waited = append(a.waited, paths...)
 	return a.err
@@ -278,6 +281,9 @@ func TestArrival(t *testing.T) {
 	}
 	if got := strings.Join(a.waited, " "); got != "adapter/warmctl_vllm/worker.py" {
 		t.Fatalf("waited for %s", got)
+	}
+	if !a.released {
+		t.Fatal("the pull waits for a receiver that in place never starts")
 	}
 	r.o.InPlace = false
 	a.waited = nil

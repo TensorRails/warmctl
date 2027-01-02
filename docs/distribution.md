@@ -75,6 +75,8 @@ as soon as they are all there, so a fresh host spends the restore steps
 inside the download. Every file appears in the snapshot directory once its
 SHA-256 is checked, before the store syncs it to disk: on a disk slower than
 the network, the engine reloads from memory while the disk catches up.
+A snapshot that fits in memory is not written back before the engine is awake,
+so that Docker and CRIU have the disk.
 `manifest.json` comes last, once every blob is synced, so a pull that fails
 leaves no snapshot behind: the restore stops, or, after the engine started
 serving, the snapshot is not kept; the partial directory is removed, and the

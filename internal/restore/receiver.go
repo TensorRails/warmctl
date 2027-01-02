@@ -218,6 +218,9 @@ func (r *restore) launch(ctx context.Context) error {
 	})
 	r.c, err = run.Launch(ctx, r.dk, spec, filepath.Join(r.dir, "io"), r.m.Launch.Ranks)
 	stop()
+	if r.o.Arrival != nil {
+		r.o.Arrival.ReceiverRuns()
+	}
 	if err != nil {
 		return err
 	}

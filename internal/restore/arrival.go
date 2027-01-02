@@ -16,17 +16,24 @@ type imagePull struct {
 // launching, while the snapshot is pulled, waits for the few files the
 // receiver starts with, which the pull fetches first, and pulls a
 // receiver's engine image meanwhile, if this host lacks it. On a fast disk
-// the receiver is up in a second. On a disk slower than the network,
-// `docker create` syncs and so returns once the pull's writeback is done
-// (v1 P138): the process restore then reads the engine image from an idle
-// disk, which measured faster than reading it behind the writeback.
+// the receiver is up in a second. The pull holds the rest of the files until
+// the receiver runs, and their writeback until the engine is awake, as long as
+// they fit in memory. Of a larger snapshot the kernel writes back all along:
+// `docker create` syncs and so returns once that is done (v1 P138), and the
+// process restore then reads the engine image from an idle disk, which
+// measured faster than reading it behind the writeback.
 func (r *restore) launching(ctx context.Context) error {
 	if r.o.Arrival == nil {
 		return nil
 	}
-	if !r.o.InPlace {
+	if r.o.InPlace {
+		r.o.Arrival.ReceiverRuns() // no container to start
+	} else {
 		r.pulling = make(chan imagePull, 1)
 		go func() {
+			if _, err := r.dk.InspectImage(ctx, r.m.Launch.Image); err != nil {
+				r.o.Arrival.ReceiverRuns() // the image takes longer than the hold is worth
+			}
 			img, err := run.EnsureImage(ctx, r.dk, r.m.Launch.Image, r.p)
 			r.pulling <- imagePull{img, err}
 		}()
@@ -115,5 +122,13 @@ func (r *restore) ensureImage(ctx context.Context) (docker.Image, error) {
 		return p.image, p.err
 	case <-ctx.Done():
 		return docker.Image{}, ctx.Err()
+	}
+}
+
+// freeDisk lets a pull that waits for the restore write the snapshot back.
+func (r *restore) freeDisk() {
+	if r.o.Arrival != nil {
+		r.o.Arrival.ReceiverRuns()
+		r.o.Arrival.EngineAwake()
 	}
 }

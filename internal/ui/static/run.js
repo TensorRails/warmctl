@@ -172,7 +172,7 @@ function drawBench() {
   $('run').textContent = b?.stop ? 'Stop' : 'Run'; $('run').classList.toggle('stop', !!b?.stop);
   const one = done.find(r => r.users === 1), peak = Math.max(...done.map(r => r.rate));
   const tile = (name, value, unit) => html`<div><span>${name}</span><strong>${value || '–'}${value && html`<small> ${unit}</small>`}</strong></div>`;
-  put($('benchTop'), html`${tile('Peak', done.length && whole(peak), 'tok/s')}${tile('One user', one && one.each.toFixed(0), 'tok/s')}${tile('First token', one && (one.ttft_p50 * 1000).toFixed(0), 'ms')}${tile('Next token', one && (one.next_p50 * 1000).toFixed(1), 'ms')}`);
+  put($('benchTop'), html`${tile('Peak', done.length > 0 && whole(peak), 'tok/s')}${tile('One user', one && one.each.toFixed(0), 'tok/s')}${tile('First token', one && (one.ttft_p50 * 1000).toFixed(0), 'ms')}${tile('Next token', one && (one.next_p50 * 1000).toFixed(1), 'ms')}`);
   $('benchError').hidden = !b?.error; $('benchError').textContent = b?.error || '';
   put($('benchRows'), users.map(u => {
     const r = rows.find(x => x.users === u), cell = f => html`<td class="num">${r?.done && f(r)}</td>`;

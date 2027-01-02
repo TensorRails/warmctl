@@ -506,6 +506,7 @@ type assembly struct {
 	journalPath string
 	lock        bool
 	directIO    bool
+	lazy        bool // leave writing to disk to the kernel until the pull syncs
 	dirs        *dirCache
 	openOnce    sync.Once
 	openErr     error
@@ -672,7 +673,7 @@ func (a *assembly) fetchPiece(ctx context.Context, target oras.ReadOnlyTarget, d
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest.String() || n != d.Size {
 		return fmt.Errorf("oci: piece of %s at %d arrived as %s (%d of %d bytes)", a.file.Path, off, got, n, d.Size)
 	}
-	if a.dio == nil {
+	if a.dio == nil && !a.lazy {
 		flushRange(a.tmp, off, d.Size)
 	}
 	a.mu.Lock()
@@ -699,7 +700,7 @@ func (a *assembly) markComplete(closeData, syncNow bool) error {
 		if err := a.tmp.Sync(); err != nil {
 			return err
 		}
-	} else {
+	} else if !a.lazy {
 		flushRange(a.tmp, 0, 0)
 	}
 	if err := a.tmp.Chmod(0o444); err != nil {

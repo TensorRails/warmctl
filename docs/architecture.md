@@ -40,13 +40,13 @@
 |---|---|---|
 | preflight | host | same GPU model, memory, driver and topology class; every CPU flag the donor had |
 | launching | host | while `up` still pulls the snapshot: wait for the files the receiver starts with (adapter, cuInterpose build, driver libraries), which the pull fetches first; the engine image is pulled meanwhile |
-| start | host | receiver container: the snapshot read-only at `/capture`, its Python package at `/opt/warmctl/adapter`, its cuInterpose build at `/opt/warmctl/ipc`; during a pull on a disk slower than the network, `docker create` returns once the pull's writeback is done, since it syncs |
+| start | host | receiver container: the snapshot read-only at `/capture`, its Python package at `/opt/warmctl/adapter`, its cuInterpose build at `/opt/warmctl/ipc`; during a pull that fits in memory, the rest of the files wait for it; of a larger snapshot on a disk slower than the network, `docker create` returns once the pull's writeback is done, since it syncs |
 | arrive | host | while `up` still pulls the snapshot: wait until every file but the weights lane is in place and checked |
 | install-fs | agent | the three trees, checked against their manifests |
 | criu, thaw | agent | `criu restore --leave-stopped`, then SIGCONT through pidfds |
 | cuda | agent | restore with the donor-to-receiver device map (libcuda's checkpoint API, or cuda-checkpoint), every owner concurrently when no collective links them (the processes without a rank first, then the ranks), then unlock; state checks run concurrently |
 | ipc | agent | under cuInterpose: the coordinator re-creates the shared allocations and multicast objects at their addresses and loads their bytes |
-| arrived | host | while `up` still pulls the snapshot: wait for the weights lane; the reload reads the checked bytes from memory while the pull syncs them |
+| arrived | host | while `up` still pulls the snapshot: wait for the weights lane; the reload reads the checked bytes from memory; the pull syncs them once the engine is awake, or, of a snapshot that does not fit in memory, all along |
 | wake | host, extension | vLLM's `checkpoint_restore`, `wake_up(weights)`, the pool reloaded and every allocation's fingerprint compared, `wake_up(kv_cache)` |
 | canary | host | the donor's prompt twice; first must miss, second hit; compared under the profile's policy (bitwise, tolerance or warn) |
 | admit | host | the gateway opens: inference routes only, 503 until now |
